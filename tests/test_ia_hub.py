@@ -58,7 +58,7 @@ class RiskAwareRouting(unittest.TestCase):
     def test_claude_subagents_never_get_opus(self):
         from memory.policy import Router
         plan = Router(SRC).plan('revise as permissões de acesso em produção e corrija o bug intermitente', 'claude-code')
-        self.assertEqual((plan['tier'], plan['model'], plan['effort']), (2, 'claude-sonnet-5-5', 'high'))
+        self.assertEqual((plan['tier'], plan['model'], plan['effort']), (2, 'sonnet', 'high'))
         self.assertEqual(plan['max_active_agents'], 0)
 
     def test_escalation_after_failure_still_reaches_high(self):
@@ -374,7 +374,30 @@ class RealMemoryRoundTrip(unittest.TestCase):
         r = self.rpc('orchestration_plan', dict(prompt='x', client='opencode'), check=False)
         self.assertNotEqual(r.returncode, 0)
         ok = self.rpc('orchestration_plan', dict(prompt='implemente feature', client='claude-code'))
-        self.assertEqual(ok['model'], 'claude-sonnet-5-5')
+        self.assertEqual(ok['model'], 'sonnet')
+
+
+class DynamicModelResolution(unittest.TestCase):
+    def test_codex_models_resolved_from_cache_by_priority(self):
+        from memory.models import resolve_codex_models
+        with tempfile.TemporaryDirectory() as td:
+            codex_dir = Path(td) / '.codex'
+            codex_dir.mkdir()
+            (codex_dir / 'models_cache.json').write_text(json.dumps({
+                'models': [
+                    {'slug': 'gpt-7.0-sol', 'visibility': 'list', 'priority': 1},
+                    {'slug': 'gpt-7.0-astra', 'visibility': 'list', 'priority': 2},
+                    {'slug': 'gpt-6.0-sol', 'visibility': 'list', 'priority': 5},
+                ]
+            }), encoding='utf-8')
+            resolved = resolve_codex_models(td)
+            self.assertEqual(resolved['default'], 'gpt-7.0-sol')
+            self.assertEqual(resolved['heavy'], 'gpt-7.0-astra')
+
+    def test_agy_models_parser_extracts_slugs(self):
+        from memory.models import parse_agy_models_output
+        slugs = parse_agy_models_output('Fetching available models...\ngemini-5-hydrogen-medium\tGemini 5 Hydrogen\ngemini-4-flash-low\tGemini 4 Flash\n')
+        self.assertEqual(slugs, ['gemini-5-hydrogen-medium', 'gemini-4-flash-low'])
 
 
 if __name__ == '__main__':

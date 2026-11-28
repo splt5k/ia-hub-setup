@@ -89,16 +89,36 @@ def main():
     def server(client):
         return {'command': python, 'args': [entry, 'mcp', client]}
 
+    def codegraph_server():
+        cg = shutil.which('codegraph')
+        if cg:
+            return {'command': cg, 'args': ['serve', '--mcp']}
+        npx = shutil.which('npx')
+        if npx:
+            return {'command': npx, 'args': ['-y', '@colbymchenry/codegraph', 'serve', '--mcp']}
+        return None
+
+    cg_mcp = codegraph_server()
+
     if not WINDOWS:
         from .linux import sync_rules, config_home
         sync_rules(ROOT, home, save)
     shell_command = windows_command if WINDOWS else shlex.join
 
-    update_json(home / '.claude.json', lambda obj: obj.setdefault('mcpServers', {}).update(ia_hub=server('claude-code')))
+    def update_claude_mcp(obj):
+        servers = obj.setdefault('mcpServers', {})
+        servers['ia_hub'] = server('claude-code')
+        if cg_mcp:
+            servers['codegraph'] = cg_mcp
+    update_json(home / '.claude.json', update_claude_mcp)
     from .mods import install_mod
     native_mod = install_mod(ROOT, home, python, entry, save, backups)
 
     def hooks(obj):
+        obj.setdefault('language', 'portugues brasil')
+        obj['model'] = 'sonnet'
+        obj['advisorModel'] = 'opus'
+        obj['autoCompactEnabled'] = True
         groups = obj.setdefault('hooks', {})
         for event in ['SessionStart', 'UserPromptSubmit', 'Stop']:
             command = shell_command([python, entry, 'hook', 'claude'])
@@ -125,13 +145,20 @@ def main():
     # Autorização restrita às seis operações locais solicitadas pelo usuário;
     # não modifica approval_policy, shell, outros MCPs ou confiança de hooks.
     permissions = ''.join(f'\n[mcp_servers.ia_hub.tools.{tool}]\napproval_mode = "approve"\n' for tool in ['memory_store', 'memory_search', 'memory_get', 'memory_context', 'memory_relate', 'memory_health'])
+    if cg_mcp and not re.search(r'^\[mcp_servers\.codegraph\]', text, re.M):
+        permissions += f'\n[mcp_servers.codegraph]\ncommand = {json.dumps(cg_mcp["command"])}\nargs = {json.dumps(cg_mcp["args"])}\nstartup_timeout_sec = 30\ntool_timeout_sec = 60\n'
     block = block.replace('# END IA-HUB MEMORY', permissions + '# END IA-HUB MEMORY')
     save(codex, text.rstrip() + '\n' + block)
     from .profiles import configure_profiles
     profiles = configure_profiles(home, save)
 
     agy = home / '.gemini' / 'config' / 'mcp_config.json'
-    update_json(agy, lambda obj: obj.setdefault('mcpServers', {}).update(ia_hub=server('antigravity')))
+    def update_agy_mcp(obj):
+        servers = obj.setdefault('mcpServers', {})
+        servers['ia_hub'] = server('antigravity')
+        if cg_mcp:
+            servers['codegraph'] = cg_mcp
+    update_json(agy, update_agy_mcp)
     agy_hooks = agy.with_name('hooks.json')
     def configure_agy_hooks(obj):
         obj['ia-hub-memory'] = {

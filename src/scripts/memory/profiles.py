@@ -17,12 +17,10 @@ from pathlib import Path
 import re
 import subprocess
 import tomllib
+from .models import resolve_codex_models
 
 
-DEFAULTS = {
-    'rapido': {'model': 'gpt-6.1-sol', 'model_reasoning_effort': 'low'},
-    'pesado': {'model': 'gpt-6-astra', 'model_reasoning_effort': 'high'},
-}
+DEFAULTS = resolve_codex_models()['profiles']
 
 
 def configure_profiles(home, save, version=None):

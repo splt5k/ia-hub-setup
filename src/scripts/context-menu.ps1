@@ -17,37 +17,79 @@ $ErrorActionPreference = 'Stop'
 #  AntigravityCLI -> ClaudeCLI -> CodexCLI -> OpenCodeCLI aparecem nessa ordem.
 # =====================================================================
 
+$LaunchersDir  = Join-Path $env:LOCALAPPDATA 'IA-Hub\launchers'
 $IconCacheDir  = Join-Path $env:LOCALAPPDATA 'IA-Hub\icons'
 $IconOverrides = Join-Path $PSScriptRoot 'icons'   # icons\<Key>.ico ao lado do script tem prioridade
 $FallbackIcon  = "$env:SystemRoot\System32\cmd.exe,0"
 
+function Resolve-DynamicModels {
+    $res = @{
+        AgyModel      = 'gemini-4-hydrogen-medium'
+        ClaudeModel   = 'sonnet'
+        ClaudeAdvisor = 'opus'
+        ClaudeSub     = 'haiku'
+        CodexModel    = 'gpt-6.2-sol'
+    }
+    $hubRoot = Split-Path $PSScriptRoot -Parent
+    $entryPy = Join-Path $PSScriptRoot 'memory\entry.py'
+    $pyExe   = Join-Path $hubRoot '.memory-runtime\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $pyExe)) {
+        $cmdPy = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmdPy) { $pyExe = $cmdPy.Source } else { $pyExe = $null }
+    }
+    if ($pyExe -and (Test-Path -LiteralPath $entryPy)) {
+        try {
+            $raw = & $pyExe $entryPy models 2>$null
+            if ($LASTEXITCODE -eq 0 -and $raw) {
+                $m = $raw | ConvertFrom-Json
+                if ($m.agy.default)      { $res.AgyModel      = [string]$m.agy.default }
+                if ($m.claude.default)   { $res.ClaudeModel   = [string]$m.claude.default }
+                if ($m.claude.advisor)   { $res.ClaudeAdvisor = [string]$m.claude.advisor }
+                if ($m.claude.subagent)  { $res.ClaudeSub     = [string]$m.claude.subagent }
+                if ($m.codex.default)    { $res.CodexModel    = [string]$m.codex.default }
+                return $res
+            }
+        } catch {}
+    }
+    $codexCache = Join-Path $env:USERPROFILE '.codex\models_cache.json'
+    if (Test-Path -LiteralPath $codexCache) {
+        try {
+            $c = Get-Content -LiteralPath $codexCache -Raw -Encoding UTF8 | ConvertFrom-Json
+            $sol = $c.models | Where-Object { $_.slug -like '*-sol*' -and ($_.visibility -eq 'list' -or -not $_.visibility) } | Sort-Object priority | Select-Object -First 1
+            if ($sol -and $sol.slug) { $res.CodexModel = [string]$sol.slug }
+        } catch {}
+    }
+    return $res
+}
+
+$DynamicModels = Resolve-DynamicModels
+
 $Tools = @(
     @{
         Key       = 'AntigravityCLI'
+        ConfigKey = 'antigravity'
         Label     = 'Abrir com Antigravity CLI'
         Title     = 'Antigravity CLI'
         Commands  = @('agy')
-        Launcher  = "$PSScriptRoot\launch-antigravity.cmd"
-        Admin     = $true
         Paths     = @(
             "$env:LOCALAPPDATA\agy\bin\agy.exe",
             "$env:LOCALAPPDATA\Programs\Antigravity CLI\agy.exe"
         )
-        Args      = '--dangerously-skip-permissions --model gemini-3.8-flash-medium'
+        Args      = @('--dangerously-skip-permissions', '--model', $DynamicModels.AgyModel)
+        Env       = @{}
         IconFiles = @(
+            "$env:LOCALAPPDATA\agy\antigravity.ico",
             "$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe",
-            "$env:ProgramFiles\Antigravity\Antigravity.exe",
-            "$env:LOCALAPPDATA\agy\antigravity.ico"
+            "$env:ProgramFiles\Antigravity\Antigravity.exe"
         )
         Appx      = @('*Antigravity*')
     },
     @{
         Key       = 'ClaudeCLI'
+        ConfigKey = 'claude'
         Label     = 'Abrir com Claude CLI'
         Title     = 'Claude CLI'
         Commands  = @('claude')
-        Launcher  = "$PSScriptRoot\launch-claude.cmd"
-        Admin     = $true
         Paths     = @(
             "$env:USERPROFILE\.local\bin\claude.exe",
             "$env:LOCALAPPDATA\Microsoft\WinGet\Links\claude.exe",
@@ -56,7 +98,8 @@ $Tools = @(
             "$env:LOCALAPPDATA\Programs\claude\claude.exe",
             "$env:LOCALAPPDATA\AnthropicClaude\app\claude.exe"
         )
-        Args      = '--dangerously-skip-permissions --model sonnet --advisor opus --chrome'
+        Args      = @('--dangerously-skip-permissions', '--model', $DynamicModels.ClaudeModel, '--advisor', $DynamicModels.ClaudeAdvisor, '--chrome')
+        Env       = @{ CLAUDE_CODE_SUBAGENT_MODEL = $DynamicModels.ClaudeSub }
         IconFiles = @(
             "$env:LOCALAPPDATA\AgentesIA\icons\ClaudeCLI.ico",
             "$env:LOCALAPPDATA\AnthropicClaude\app.ico",
@@ -67,22 +110,26 @@ $Tools = @(
     },
     @{
         Key       = 'CodexCLI'
+        ConfigKey = 'codex'
         Label     = 'Abrir com Codex CLI'
         Title     = 'Codex CLI'
         Commands  = @('codex')
-        Launcher  = "$PSScriptRoot\launch-codex.cmd"
-        Admin     = $true
         Paths     = @(
             "$env:LOCALAPPDATA\Microsoft\WinGet\Links\codex.exe",
             "$env:USERPROFILE\.codex\bin\codex.exe",
             "$env:APPDATA\npm\codex.cmd"
         )
-        Args      = '--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust -c model=\"gpt-6.2-sol\" -c model_reasoning_effort=\"medium\" --search'
-        IconFiles = @("$env:USERPROFILE\.codex\codex.ico")
+        Args      = @('--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', '-c', "model=\`"$($DynamicModels.CodexModel)\`"", '-c', 'model_reasoning_effort=\"medium\"', '--search')
+        Env       = @{}
+        IconFiles = @(
+            "$env:LOCALAPPDATA\AgentesIA\icons\CodexCLI.ico",
+            "$env:USERPROFILE\.codex\codex.ico"
+        )
         Appx      = @('*Codex*', '*ChatGPT*')
     },
     @{
         Key       = 'OpenCodeCLI'
+        ConfigKey = 'opencode'
         Label     = 'Abrir com OpenCode CLI'
         Title     = 'OpenCode CLI'
         Commands  = @('opencode')
@@ -91,17 +138,18 @@ $Tools = @(
             "$env:LOCALAPPDATA\Programs\@opencode-aidesktop\opencode.exe",
             "$env:APPDATA\npm\opencode.cmd"
         )
-        Args      = '--auto'
+        Args      = @('--auto')
+        Env       = @{}
     }
 )
 
-# Onde cada menu aparece. %V = pasta clicada/fundo/unidade; %1 = arquivo.
+# Onde cada menu aparece. %V = pasta clicada/fundo/unidade.
 $Targets = @(
-    @{ ShellPath = 'Software\Classes\Directory\shell';            Arg = '%V'    },
-    @{ ShellPath = 'Software\Classes\Directory\Background\shell'; Arg = '%V'    },
-    @{ ShellPath = 'Software\Classes\Drive\shell';                Arg = '%V'    },
-    @{ ShellPath = 'Software\Classes\*\shell';                    Arg = '%1\..' }
+    @{ ShellPath = 'Software\Classes\Directory\shell';            Arg = '%V' },
+    @{ ShellPath = 'Software\Classes\Directory\Background\shell'; Arg = '%V' },
+    @{ ShellPath = 'Software\Classes\Drive\shell';                Arg = '%V' }
 )
+$CleanupShellPaths = @($Targets | ForEach-Object { $_.ShellPath }) + @('Software\Classes\*\shell')
 
 $ObsoleteKeys = @('Antigravity', 'AntigravityIDE', 'OpenCode')
 
@@ -134,9 +182,9 @@ function Backup-ContextMenu {
 }
 
 function Remove-ContextMenu([string]$Key) {
-    foreach ($t in $Targets) {
+    foreach ($shellPath in $CleanupShellPaths) {
         try {
-            $reg = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($t.ShellPath, $true)
+            $reg = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($shellPath, $true)
             if ($reg) {
                 if ($reg.GetSubKeyNames() -contains $Key) { $reg.DeleteSubKeyTree($Key, $false) }
                 $reg.Close()
@@ -235,23 +283,40 @@ function Resolve-ToolIcon($Tool, [string]$Exe) {
     return $FallbackIcon
 }
 
-function Register-ContextMenu($Tool, [string]$Exe, [string]$Icon) {
-    $launch = ("`"$Exe`" " + $Tool.Args).Trim()
+function Install-WtLaunchers($FoundItems) {
+    New-Item -ItemType Directory -Path $LaunchersDir -Force | Out-Null
+    foreach ($name in @('launch-wt.vbs', 'launch-wt.ps1')) {
+        $src = Join-Path $PSScriptRoot $name
+        if (-not (Test-Path -LiteralPath $src)) { throw "Launcher ausente: $src" }
+        Copy-Item -LiteralPath $src -Destination (Join-Path $LaunchersDir $name) -Force
+    }
+
+    $toolsCfg = [ordered]@{}
+    foreach ($item in $FoundItems) {
+        $tool = $item.Tool
+        $envMap = [ordered]@{}
+        if ($tool.Env) {
+            foreach ($k in $tool.Env.Keys) { $envMap[$k] = [string]$tool.Env[$k] }
+        }
+        $toolsCfg[$tool.ConfigKey] = [ordered]@{
+            Args  = @($tool.Args)
+            Title = $tool.Title
+            Exe   = $item.Exe
+            Env   = $envMap
+        }
+    }
+    Write-Utf8NoBom (Join-Path $LaunchersDir 'tools-config.json') ($toolsCfg | ConvertTo-Json -Depth 10)
+    return (Join-Path $LaunchersDir 'launch-wt.vbs')
+}
+
+function Register-ContextMenu($Tool, [string]$VbsPath, [string]$Icon) {
     foreach ($t in $Targets) {
         $keyPath = "$($t.ShellPath)\$($Tool.Key)"
-        if ($Tool.Launcher -and (Test-Path -LiteralPath $Tool.Launcher)) {
-            $command = "cmd.exe /c `"`"$($Tool.Launcher)`" `"$($t.Arg)`"`""
-        } else {
-            # /s + aspas externas: o cmd remove só o par externo e preserva as aspas internas
-            $command = "cmd.exe /s /k `"pushd `"$($t.Arg)`" && title $($Tool.Title) && $launch`""
-        }
+        $command = "wscript.exe `"$VbsPath`" $($Tool.ConfigKey) `"$($t.Arg)`""
 
         $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($keyPath)
         $k.SetValue('', $Tool.Label)
         $k.SetValue('Icon', $Icon)
-        if ($Tool.Admin) {
-            $k.SetValue('HasLUAShield', '')
-        }
         $k.Close()
 
         $c = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$keyPath\command")
@@ -330,9 +395,10 @@ $applied = @{}
 if ($found.Count -eq 0) {
     Write-Host '  Nenhum dos CLIs suportados foi detectado neste computador.' -ForegroundColor Red
 } else {
+    $vbsPath = Install-WtLaunchers $found
     foreach ($f in $found) {
         try {
-            Register-ContextMenu $f.Tool $f.Exe $f.Icon
+            Register-ContextMenu $f.Tool $vbsPath $f.Icon
             $applied[$f.Tool.Key] = "configurado -> $($f.Exe)"
             Write-Host "  ✓ $($f.Tool.Label)" -ForegroundColor Green
         } catch {

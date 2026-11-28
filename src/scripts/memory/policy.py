@@ -3,12 +3,14 @@ import json
 import re
 import unicodedata
 from pathlib import Path
+from .models import resolve_all
 
+_resolved = resolve_all(discover_agy=False)
 PROFILES = {
-    # Opus fica só no orquestrador; o nível alto de subagente é Sonnet com esforço alto.
-    'claude': [('claude-haiku-5-5', 'low'), ('claude-sonnet-5-5', 'medium'), ('claude-sonnet-5-5', 'high')],
-    'codex': [('gpt-6.1-sol', 'low'), ('gpt-6.1-sol', 'medium'), ('gpt-6-astra', 'high')],
-    'agy': [('gemini-3.8-flash-low', 'low'), ('gemini-3.8-flash-medium', 'medium'), ('gemini-3.8-flash-high', 'high')],
+    # Opus fica só no orquestrador/advisor; o nível alto de subagente é Sonnet com esforço alto.
+    'claude': _resolved['claude']['tiers'],
+    'codex': _resolved['codex']['tiers'],
+    'agy': _resolved['agy']['tiers'],
 }
 
 

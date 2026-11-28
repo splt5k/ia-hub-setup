@@ -1,4 +1,4 @@
-# Instala clientes ausentes, dependências e memória compartilhada neste PC.
+﻿# Instala clientes ausentes, dependências e memória compartilhada neste PC.
 # Uso (depois do git clone, em qualquer pasta):
 #   powershell -ExecutionPolicy Bypass -File <pasta-do-hub>\install.ps1
 # Pode rodar de novo sem problema (idempotente). Faz backup antes de alterar.
@@ -35,10 +35,10 @@ if (Tem @("$H\.claude", "$env:LOCALAPPDATA\AnthropicClaude", "$env:APPDATA\Claud
     $f = "$H\.claude\settings.json"
     Backup $f; Backup "$H\.claude\CLAUDE.md"; Backup "$H\.claude\agents"
     $s = if (Test-Path $f) { Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } else { New-Object psobject }
-    $padrao = [ordered]@{ language = 'portugues brasil'; model = 'sonnet'; autoCompactEnabled = $true }
+    $padrao = [ordered]@{ language = 'portugues brasil'; model = 'sonnet'; advisorModel = 'opus'; autoCompactEnabled = $true }
     foreach ($k in $padrao.Keys) { $s | Add-Member -NotePropertyName $k -NotePropertyValue $padrao[$k] -Force }
     Gravar $f ($s | ConvertTo-Json -Depth 20)
-    $res['Claude Code'] = 'configurado (Sonnet, auto-compact, subagentes)'
+    $res['Claude Code'] = 'configurado (Sonnet, advisor Opus, auto-compact, subagentes)'
 } else { $res['Claude Code'] = 'não instalado - ignorado' }
 
 # ---------- Codex (ChatGPT) ----------

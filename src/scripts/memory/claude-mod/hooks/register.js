@@ -3,7 +3,7 @@ const executable = '__PYTHON__';
 const entry = '__ENTRY__';
 const MAX_CONTEXT_CHARS = 6000;
 const EFFORT_AGENTS = {low:'ia-hub-leve', medium:'ia-hub-padrao', high:'ia-hub-pesado'};
-const FALLBACK = {model:'claude-sonnet-5-5', effort:'medium'};
+const FALLBACK = {model:'sonnet', effort:'medium'};
 const START_SESSION = 'mcp__ccd_session__start_session';
 
 async function rpc($, action, args) {

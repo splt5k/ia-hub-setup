@@ -38,6 +38,9 @@ def main():
     elif command == 'install':
         from memory.install import main as run
         run()
+    elif command == 'models':
+        from memory.models import resolve_all
+        print(json.dumps(resolve_all(discover_agy=True), ensure_ascii=False))
     else:
         from memory.client import request
         args = json.loads(sys.stdin.read()) if command not in ('health', 'reconcile') else {}

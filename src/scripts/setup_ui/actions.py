@@ -89,21 +89,31 @@ class Controller:
             if action == 'verify':
                 self.phase('validate')
                 active_root = Path(self.diagnostic['root'])
+                clis = [a for a in self.diagnostic.get('apps', []) if a.get('kind') == 'cli']
+                present_clis = [a for a in clis if a.get('present')]
+                integrated_clis = [a for a in present_clis if a.get('integrated')]
+                self.log('info', f"CLIs detectados: {len(present_clis)} ({', '.join(a['name'] for a in present_clis) or 'nenhum'}).")
+                for cli in present_clis:
+                    status = 'integrado (MCP ia_hub ativo)' if cli.get('integrated') else 'instalado, mas ainda sem MCP ia_hub'
+                    self.log('success' if cli.get('integrated') else 'warning', f"  • {cli['name']}: {status}")
                 database = active_root / 'contexto/.memory/memory.sqlite3'
+                db_ok = False
                 if database.exists():
                     with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=5) as connection:
                         result = connection.execute('PRAGMA quick_check').fetchone()[0]
                     if result != 'ok':
                         raise RuntimeError('Integridade do banco: ' + result)
-                    self.log('success', 'Banco íntegro (consulta somente leitura).')
+                    db_ok = True
+                    self.log('success', 'Banco SQLite íntegro (PRAGMA quick_check = ok).')
+                else:
+                    self.log('info', 'Banco de memória ainda não criado (será criado ao instalar).')
                 health = self.diagnostic.get('health', {})
                 if health:
-                    self.log('success', f"Serviço disponível · busca semântica {health.get('semantic_state', 'desconhecida')}.")
-                else:
-                    self.log('warning', 'Serviço não respondeu. A verificação não inicia nem modifica a memória.')
-                pending = not health or health.get('semantic_state') != 'ready' or health.get('projection_conflicts') or health.get('pending_projections') or health.get('last_error')
-                if pending and health:
-                    self.log('warning', 'Há pendências na memória: modelo semântico, projeções ou erro do serviço. Consulte o relatório.')
+                    self.log('success', f"Serviço de memória ativo · {health.get('records', 0)} registros · busca semântica {health.get('semantic_state', 'desconhecida')}.")
+                elif db_ok:
+                    self.log('warning', 'Serviço de memória offline no momento (banco preservado; clique em Reparar para reativar).')
+                missing_integration = len(integrated_clis) < len(present_clis)
+                pending = bool((self.diagnostic.get('installed') and not health) or missing_integration or (health and (health.get('projection_conflicts') or health.get('last_error'))))
                 self.phase('validate', 'done')
                 code = 2 if pending else 0
             elif action == 'remove':

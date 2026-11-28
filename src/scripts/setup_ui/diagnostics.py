@@ -48,7 +48,7 @@ def rpc(root, action='health'):
     token = (root / 'contexto/.memory/token').read_text(encoding='utf-8').strip()
     req = urllib.request.Request(f'http://127.0.0.1:{port_for(root)}/rpc', json.dumps({'action': action}).encode(), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req, timeout=1.5) as response:
             data = json.load(response)
     except urllib.error.HTTPError as error:
         if error.code == 400:
@@ -121,20 +121,23 @@ def discover(code_root, home=None):
         root = candidates[1]
     windows = os.name == 'nt'
     local = home / 'AppData/Local'
+    roaming = home / 'AppData/Roaming'
+    prog = Path(os.environ.get('ProgramFiles', 'C:/Program Files'))
     apps = []
     for key, name, binary, kind, dirs in [
-        ('claude', 'Claude Code', 'claude', 'cli', []), ('codex', 'Codex', 'codex', 'cli', []),
-        ('agy', 'Antigravity CLI', 'agy', 'cli', [local / 'agy/bin/agy.exe']),
-        ('opencode', 'OpenCode', 'opencode', 'cli', [local / 'IA-Hub/bin/opencode.exe']),
-        ('obsidian', 'Obsidian', 'obsidian', 'app', [local / 'Programs/Obsidian/Obsidian.exe']),
+        ('claude', 'Claude Code', 'claude', 'cli', [local / 'Microsoft/WinGet/Links/claude.exe', roaming / 'npm/claude.cmd']),
+        ('codex', 'Codex', 'codex', 'cli', [local / 'Microsoft/WinGet/Links/codex.exe', roaming / 'npm/codex.cmd']),
+        ('agy', 'Antigravity CLI', 'agy', 'cli', [local / 'agy/bin/agy.exe', local / 'Programs/Antigravity CLI/agy.exe']),
+        ('opencode', 'OpenCode', 'opencode', 'cli', [local / 'IA-Hub/bin/opencode.exe', roaming / 'npm/opencode.cmd']),
+        ('obsidian', 'Obsidian', 'obsidian', 'app', [local / 'Programs/Obsidian/Obsidian.exe', prog / 'Obsidian/Obsidian.exe']),
         ('claude-desktop', 'Claude Desktop', 'claude-desktop', 'app', [local / 'AnthropicClaude/claude.exe']),
-        ('antigravity-app', 'Antigravity App', 'antigravity-app', 'app', [local / 'Programs/Antigravity/Antigravity.exe']),
+        ('antigravity-app', 'Antigravity App', 'antigravity-app', 'app', [local / 'Programs/Antigravity/Antigravity.exe', prog / 'Antigravity/Antigravity.exe']),
         ('codex-app', 'Codex App', 'codex-app', 'app', [])]:
         present = bool(shutil.which(binary) or (windows and any(p.exists() for p in dirs)))
         if windows and key in ('codex-app', 'claude-desktop'):
             pattern = 'OpenAI.Codex_*' if key == 'codex-app' else 'Claude_*'
             present = present or any((local / 'Packages').glob(pattern))
-        if key in ('claude', 'codex'):
+        if key in ('claude', 'codex', 'opencode'):
             present = present or (home / '.local/bin' / (binary + ('.exe' if windows else ''))).exists()
         server = servers.get(key) or (servers.get('opencode_jsonc', {}) if key == 'opencode' else {})
         integrated = entry_owned(server, root)
