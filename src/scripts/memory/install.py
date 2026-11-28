@@ -91,11 +91,12 @@ def main():
 
     def codegraph_server():
         cg = shutil.which('codegraph')
-        if cg:
+        if cg and 'fnm_multishells' not in cg.lower():
             return {'command': cg, 'args': ['serve', '--mcp']}
-        npx = shutil.which('npx')
-        if npx:
-            return {'command': npx, 'args': ['-y', '@colbymchenry/codegraph', 'serve', '--mcp']}
+        if shutil.which('npx'):
+            if WINDOWS:
+                return {'command': 'cmd.exe', 'args': ['/d', '/c', 'npx', '-y', '@colbymchenry/codegraph', 'serve', '--mcp']}
+            return {'command': 'npx', 'args': ['-y', '@colbymchenry/codegraph', 'serve', '--mcp']}
         return None
 
     cg_mcp = codegraph_server()
