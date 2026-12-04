@@ -18,10 +18,16 @@ def read_port(state):
     value = os.environ.get('IA_HUB_PORT')
     if value is None:
         try:
-            value = (Path(state) / 'port').read_text(encoding='utf-8').strip()
+            raw = (Path(state) / 'port').read_text(encoding='utf-8').strip()
+            value = raw if raw else str(DEFAULT_PORT)
         except OSError:
             value = str(DEFAULT_PORT)
-    port = int(value)
+    try:
+        port = int(value)
+    except ValueError:
+        if os.environ.get('IA_HUB_PORT'):
+            raise ValueError('A porta do IA-Hub precisa ser numérica.')
+        port = DEFAULT_PORT
     if not 1024 <= port <= 65535:
         raise ValueError('A porta do IA-Hub precisa estar entre 1024 e 65535.')
     return port
@@ -93,14 +99,17 @@ def start():
     scratch = STATE / 'tmp'
     scratch.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ('IA_HUB_WORK_DIR', 'IA_HUB_UI_WORKER') and not k.startswith('UV_')}
-    env.update(TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch))
+    env.update(TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch), HF_HUB_DISABLE_SYMLINKS_WARNING='1')
+    # No Windows, DETACHED_PROCESS conflita com CREATE_NO_WINDOW e faz o shim console do uv abrir janela do Terminal.
+    flags = (subprocess.CREATE_NO_WINDOW | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)) if os.name == 'nt' else 0
     with (STATE / 'service.log').open('a', encoding='utf-8') as log:
-        subprocess.Popen([str(executable), str(Path(__file__).with_name('entry.py')), 'daemon'], cwd=ROOT, env=env, start_new_session=os.name != 'nt', stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        proc = subprocess.Popen([str(executable), str(Path(__file__).with_name('entry.py')), 'daemon'], cwd=ROOT, env=env, start_new_session=os.name != 'nt', stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
     for _ in range(50):
         time.sleep(0.2)
         try:
             request('health', autostart=False)
             return
         except (OSError, RuntimeError):
-            pass
+            if proc.poll() is not None:
+                break
     raise RuntimeError('Falha ao iniciar memória. Consulte contexto/.memory/service.log.')

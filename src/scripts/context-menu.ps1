@@ -342,13 +342,28 @@ function Update-Trusted {
     }
 }
 
+function Enable-ClassicContextMenu {
+    # Restaura o menu de contexto clássico no Windows 11 (exibe os itens direto sem "Mostrar mais opções")
+    try {
+        $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32')
+        $k.SetValue('', '')
+        $k.Close()
+    } catch {
+        Write-Warning "context-menu.ps1: nao foi possivel ativar menu de contexto classico: $_"
+    }
+}
+
 function Update-Explorer {
-    Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
+    try {
+        Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
 [DllImport("shell32.dll")]
 public static extern void SHChangeNotify(int wEventId, uint uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);
 '@ -ErrorAction SilentlyContinue
-    [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)   # SHCNE_ASSOCCHANGED
-    Start-Process -FilePath "$env:SystemRoot\System32\ie4uinit.exe" -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue
+        [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)   # SHCNE_ASSOCCHANGED
+    } catch {}
+    try {
+        Start-Process -FilePath "$env:SystemRoot\System32\ie4uinit.exe" -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue
+    } catch {}
 }
 
 # =====================================================================
@@ -405,6 +420,7 @@ if ($found.Count -eq 0) {
             Write-Host "  ✗ Falha em $($f.Tool.Label): $($_.Exception.Message)" -ForegroundColor Red
         }
     }
+    Enable-ClassicContextMenu
     Update-Trusted
     Update-Explorer
     Write-Host ''

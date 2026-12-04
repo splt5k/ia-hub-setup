@@ -6,6 +6,7 @@ from .client import ROOT, STATE, request
 
 def check(timeout=900):
     deadline = time.monotonic() + timeout
+    last_report = 0.0
     while True:
         health = request('health')
         if health.get('root') != str(ROOT):
@@ -14,8 +15,12 @@ def check(timeout=900):
             raise RuntimeError('Modelo semântico: ' + health.get('last_error', 'falha'))
         if health.get('semantic_state') == 'ready':
             break
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             raise RuntimeError('Tempo esgotado preparando modelo. Consulte contexto/.memory/service.log e execute doctor novamente.')
+        if now - last_report >= 10:
+            print('Aguardando modelo semântico inicializar...', flush=True)
+            last_report = now
         time.sleep(2)
     project = 'IA-Hub-E2E-installer'
     record = request('store', {'title': 'Verificação da instalação da memória',

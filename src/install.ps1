@@ -3,6 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File <pasta-do-hub>\install.ps1
 # Pode rodar de novo sem problema (idempotente). Faz backup antes de alterar.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $hub   = $PSScriptRoot
 $H     = $env:USERPROFILE
@@ -34,7 +35,12 @@ function Gravar($p, $txt) { New-Item -ItemType Directory -Force (Split-Path $p) 
 if (Tem @("$H\.claude", "$env:LOCALAPPDATA\AnthropicClaude", "$env:APPDATA\Claude") 'claude') {
     $f = "$H\.claude\settings.json"
     Backup $f; Backup "$H\.claude\CLAUDE.md"; Backup "$H\.claude\agents"
-    $s = if (Test-Path $f) { Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } else { New-Object psobject }
+    $raw = if (Test-Path $f) { Get-Content $f -Raw -Encoding UTF8 } else { '' }
+    $s = $null
+    if (-not [string]::IsNullOrWhiteSpace($raw)) {
+        try { $s = $raw | ConvertFrom-Json } catch { Write-Warning "Claude settings.json invalido; backup salvo em $bk" }
+    }
+    if ($null -eq $s) { $s = New-Object psobject }
     $padrao = [ordered]@{ language = 'portugues brasil'; model = 'sonnet'; advisorModel = 'opus'; autoCompactEnabled = $true }
     foreach ($k in $padrao.Keys) { $s | Add-Member -NotePropertyName $k -NotePropertyValue $padrao[$k] -Force }
     Gravar $f ($s | ConvertTo-Json -Depth 20)
@@ -79,26 +85,31 @@ if ($IsWindows -or $env:OS -eq 'Windows_NT') {
 $obsExe = "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe"
 if (-not (Test-Path $obsExe)) { $obsExe = "$env:ProgramFiles\Obsidian\Obsidian.exe" }
 if (Test-Path $obsExe) {
-    $f = "$env:APPDATA\obsidian\obsidian.json"
-    $j = if (Test-Path $f) { Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{ vaults = New-Object psobject } }
-    if (-not $j.vaults) { $j | Add-Member vaults (New-Object psobject) -Force }
-    $existe = $j.vaults.PSObject.Properties | Where-Object { $_.Value.path -eq $hub }
-    $outrosCofres = @($j.vaults.PSObject.Properties | Where-Object { $_.Value.path -ne $hub }).Count
-    if (-not $existe -and -not (Get-Process Obsidian -ErrorAction SilentlyContinue)) {  # com o app aberto ele sobrescreve o arquivo; sync.ps1 registra depois
-        $j.vaults | Add-Member -NotePropertyName (-join ((1..16) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })) -NotePropertyValue ([pscustomobject]@{ path = $hub; ts = [DateTimeOffset]::Now.ToUnixTimeMilliseconds(); open = $true })
-        Gravar $f ($j | ConvertTo-Json -Depth 10)
-    }
-    if ($outrosCofres -gt 0) {
-        # O usuário já tem cofres: nada do atalho/abertura padrão é alterado. O hub só é adicionado à lista.
-        $res['Obsidian'] = "hub adicionado à lista de cofres; atalho e cofres existentes intocados ($hub)"
-    } else {
-        # Obsidian 1.14+ ignora cofres registrados por fora: o atalho do Iniciar abre o hub direto via obsidian://
-        $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Obsidian.lnk"
-        $sh = New-Object -ComObject WScript.Shell
-        if (-not (Test-Path $lnk)) { $s = $sh.CreateShortcut($lnk); $s.TargetPath = $obsExe; $s.Save() }
-        Backup $lnk
-        $s = $sh.CreateShortcut($lnk); $s.Arguments = '"obsidian://open?path=' + [uri]::EscapeDataString($hub) + '"'; $s.Save()
-        $res['Obsidian'] = "atalho do Iniciar abre sempre o hub ($hub)"
+    try {
+        $f = "$env:APPDATA\obsidian\obsidian.json"
+        $rawObs = if (Test-Path $f) { Get-Content $f -Raw -Encoding UTF8 } else { '' }
+        $j = if (-not [string]::IsNullOrWhiteSpace($rawObs)) { $rawObs | ConvertFrom-Json } else { [pscustomobject]@{ vaults = New-Object psobject } }
+        if (-not $j.vaults) { $j | Add-Member vaults (New-Object psobject) -Force }
+        $existe = $j.vaults.PSObject.Properties | Where-Object { $_.Value.path -eq $hub }
+        $outrosCofres = @($j.vaults.PSObject.Properties | Where-Object { $_.Value.path -ne $hub }).Count
+        if (-not $existe -and -not (Get-Process Obsidian -ErrorAction SilentlyContinue)) {  # com o app aberto ele sobrescreve o arquivo; sync.ps1 registra depois
+            $j.vaults | Add-Member -NotePropertyName (-join ((1..16) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })) -NotePropertyValue ([pscustomobject]@{ path = $hub; ts = [DateTimeOffset]::Now.ToUnixTimeMilliseconds(); open = $true })
+            Gravar $f ($j | ConvertTo-Json -Depth 10)
+        }
+        if ($outrosCofres -gt 0) {
+            # O usuário já tem cofres: nada do atalho/abertura padrão é alterado. O hub só é adicionado à lista.
+            $res['Obsidian'] = "hub adicionado à lista de cofres; atalho e cofres existentes intocados ($hub)"
+        } else {
+            # Obsidian 1.14+ ignora cofres registrados por fora: o atalho do Iniciar abre o hub direto via obsidian://
+            $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Obsidian.lnk"
+            $sh = New-Object -ComObject WScript.Shell
+            if (-not (Test-Path $lnk)) { New-Item -ItemType Directory -Force (Split-Path $lnk) | Out-Null; $s = $sh.CreateShortcut($lnk); $s.TargetPath = $obsExe; $s.Save() }
+            Backup $lnk
+            $s = $sh.CreateShortcut($lnk); $s.Arguments = '"obsidian://open?path=' + [uri]::EscapeDataString($hub) + '"'; $s.Save()
+            $res['Obsidian'] = "atalho do Iniciar abre sempre o hub ($hub)"
+        }
+    } catch {
+        $res['Obsidian'] = "instalado (aviso ao configurar cofre/atalho: $($_.Exception.Message))"
     }
 } else { $res['Obsidian'] = 'não instalado - o hub funciona sem ele' }
 
@@ -107,12 +118,27 @@ New-Item -ItemType Directory -Force "$hub\contexto\projetos" | Out-Null
 if (-not (Test-Path "$hub\contexto\perfil.md")) { Copy-Item "$hub\modelos\perfil.md" "$hub\contexto\perfil.md" }
 Copy-Item "$hub\modelos\projeto.md" "$hub\contexto\projetos\_modelo.md" -Force
 $res['Contexto local'] = "$hub\contexto (preencha perfil.md se quiser)"
-# ---------- Tarefa agendada: no login ----------
-$a  = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$hub\scripts\sync.ps1`""
-$t1 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-$st = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName 'IA-Hub Sync' -Action $a -Trigger $t1 -Settings $st -Description "Sincroniza regras de IA a partir de $hub" -Force | Out-Null
-$res['Tarefa agendada'] = 'IA-Hub Sync (a cada login)'
+# ---------- Tarefa agendada: no login (com fallback para pasta Startup) ----------
+try {
+    $a  = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$hub\scripts\sync.ps1`""
+    $t1 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $st = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'IA-Hub Sync' -Action $a -Trigger $t1 -Settings $st -Description "Sincroniza regras de IA a partir de $hub" -Force | Out-Null
+    $res['Tarefa agendada'] = 'IA-Hub Sync (a cada login)'
+} catch {
+    try {
+        $startupDir = [Environment]::GetFolderPath('Startup')
+        $sh = New-Object -ComObject WScript.Shell
+        $lnk = $sh.CreateShortcut((Join-Path $startupDir 'IA-Hub Sync.lnk'))
+        $lnk.TargetPath = (Get-Command powershell.exe).Source
+        $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$hub\scripts\sync.ps1`""
+        $lnk.WindowStyle = 7
+        $lnk.Save()
+        $res['Tarefa agendada'] = 'Pasta Iniciar (tarefa agendada negada)'
+    } catch {
+        $res['Tarefa agendada'] = 'manual (use sincronizar.cmd quando editar regras)'
+    }
+}
 
 # ---------- Primeira sincronização ----------
 & "$hub\scripts\sync.ps1"
@@ -127,5 +153,14 @@ if (Test-Path $bk) { Write-Host "`n  Backup: $bk" }
 Write-Host "`n  ChatGPT (app/web): cole o texto de chatgpt\instrucoes-personalizadas.md em Configurações > Personalização."
 Write-Host '  Entre nas contas dos aplicativos e reabra as sessoes existentes. Logins e captura em apps graficos nao foram validados pelo instalador.'
 $failed = @($components | Where-Object state -eq 'failed')
-if ($failed.Count) { throw "Instalacao parcial: $($failed.name -join ', '). Veja contexto\bootstrap.json e execute instalar.cmd novamente." }
+$optionalDesktop = @('Obsidian', 'Claude Desktop', 'Antigravity App', 'Codex App')
+$criticalFailed = @($failed | Where-Object { $_.name -notin $optionalDesktop })
+if ($criticalFailed.Count) {
+    Write-Warning "Instalacao parcial (componentes criticos pendentes: $($criticalFailed.name -join ', ')). Veja contexto\bootstrap.json."
+    exit 2
+}
+if ($failed.Count) {
+    Write-Warning "Apps opcionais pendentes: $($failed.name -join ', '). Nucleo e memoria prontos; veja contexto\bootstrap.json."
+    exit 2
+}
 Write-Host '  Instalacao e verificacao da memoria concluidas. Relatorios: contexto\bootstrap.json e contexto\.memory\doctor.json.'

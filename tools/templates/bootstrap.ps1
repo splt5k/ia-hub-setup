@@ -1,5 +1,6 @@
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $work=Join-Path ([IO.Path]::GetTempPath()) ('ia-hub-setup.'+[guid]::NewGuid().ToString('N')); $code=1
 try {
+Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'ia-hub-setup.*' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-2) } | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop } catch {} }
 $env:PSModulePath=($PSHOME+'\Modules;'+[Environment]::GetFolderPath('MyDocuments')+'\WindowsPowerShell\Modules;'+$env:ProgramFiles+'\WindowsPowerShell\Modules')
 New-Item -ItemType Directory -Path $work | Out-Null
 $text=[IO.File]::ReadAllText($env:IA_HUB_PORTABLE_FILE)
@@ -17,7 +18,7 @@ finally {
 $parent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\'); $resolved=[IO.Path]::GetFullPath($work)
 if(([IO.Path]::GetDirectoryName($resolved) -eq $parent) -and ([IO.Path]::GetFileName($resolved) -match '^ia-hub-setup\.[a-f0-9]{32}$')) {
 for($attempt=0;$attempt -lt 5;$attempt++) { try { if(Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }; break } catch { Start-Sleep -Milliseconds 300 } }
-if(Test-Path -LiteralPath $resolved) { Write-Warning ('Nao foi possivel limpar: '+$resolved); $code=1 }
+if(Test-Path -LiteralPath $resolved) { Write-Warning ('Nao foi possivel limpar totalmente: '+$resolved) }
 }
 }
 exit $code

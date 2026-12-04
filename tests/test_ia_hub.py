@@ -400,5 +400,94 @@ class DynamicModelResolution(unittest.TestCase):
         self.assertEqual(slugs, ['gemini-5-hydrogen-medium', 'gemini-4-flash-low'])
 
 
+class InstallerResilience(unittest.TestCase):
+    def test_read_port_falls_back_on_empty_or_corrupt_file(self):
+        from memory.client import DEFAULT_PORT, read_port
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td)
+            (state / 'port').write_text('', encoding='utf-8')
+            self.assertEqual(read_port(state), DEFAULT_PORT)
+            (state / 'port').write_text('nao-numerico', encoding='utf-8')
+            self.assertEqual(read_port(state), DEFAULT_PORT)
+
+    def test_setup_ui_worker_does_not_deadlock_on_inherited_stdout(self):
+        import os
+        import signal
+        from setup_ui.actions import Controller
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'contexto/.memory').mkdir(parents=True)
+            controller = Controller(root, preview=True)
+            log_file = root / 'contexto/.setup/test.log'
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            script = (
+                "import subprocess, sys; "
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)']); "
+                "print(f'CHILD_PID:{p.pid}', flush=True); "
+                "print('IA_HUB_EVENT:{\"phase\":\"runtime\",\"status\":\"done\"}', flush=True); "
+                "print('worker-done', flush=True)"
+            )
+            with log_file.open('w', encoding='utf-8') as sink:
+                worker = subprocess.Popen([sys.executable, '-c', script], stdout=sink, stderr=subprocess.STDOUT)
+            child_pid = None
+            try:
+                code = worker.wait(timeout=5)
+                self.assertEqual(code, 0)
+                lines = log_file.read_text(encoding='utf-8').splitlines()
+                for line in lines:
+                    if line.startswith('CHILD_PID:'):
+                        child_pid = int(line.split(':', 1)[1])
+                    controller._consume_log_line(line)
+                self.assertTrue(any('worker-done' in entry['message'] for entry in controller.snapshot()['job']['logs']))
+            finally:
+                if child_pid:
+                    try:
+                        os.kill(child_pid, signal.SIGTERM)
+                    except OSError:
+                        pass
+                    import time
+                    for _ in range(20):
+                        try:
+                            log_file.unlink(missing_ok=True)
+                            break
+                        except PermissionError:
+                            time.sleep(0.05)
+
+    def test_windows_daemon_flags_avoid_detached_console_window(self):
+        if os.name != 'nt':
+            self.skipTest('Teste específico de flags de criação de processo no Windows.')
+        import memory.client as client_mod
+        captured = {}
+        orig_popen = client_mod.subprocess.Popen
+        orig_preflight = client_mod.preflight
+        orig_request = client_mod.request
+
+        class FakeProc:
+            def poll(self):
+                return None
+
+        def fake_popen(cmd, **kwargs):
+            captured['flags'] = kwargs.get('creationflags', 0)
+            return FakeProc()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            orig_root, orig_state = client_mod.ROOT, client_mod.STATE
+            try:
+                client_mod.ROOT = root
+                client_mod.STATE = root / 'contexto/.memory'
+                client_mod.subprocess.Popen = fake_popen
+                client_mod.preflight = lambda: None
+                client_mod.request = lambda *a, **kw: {'root': str(root)}
+                client_mod.start()
+            finally:
+                client_mod.ROOT, client_mod.STATE = orig_root, orig_state
+                client_mod.subprocess.Popen = orig_popen
+                client_mod.preflight = orig_preflight
+                client_mod.request = orig_request
+        self.assertTrue(captured['flags'] & subprocess.CREATE_NO_WINDOW)
+        self.assertFalse(captured['flags'] & getattr(subprocess, 'DETACHED_PROCESS', 0))
+
+
 if __name__ == '__main__':
     unittest.main()

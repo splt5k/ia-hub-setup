@@ -43,7 +43,15 @@ def main():
         print(json.dumps(resolve_all(discover_agy=True), ensure_ascii=False))
     else:
         from memory.client import request
-        args = json.loads(sys.stdin.read()) if command not in ('health', 'reconcile') else {}
+        command = {'memory_store': 'store', 'memory_search': 'search', 'memory_get': 'get',
+                   'memory_context': 'context', 'memory_relate': 'relate', 'memory_health': 'health'}.get(command, command)
+        if command in ('health', 'reconcile'):
+            args = {}
+        elif sys.stdin is None or sys.stdin.isatty():
+            args = {}
+        else:
+            raw = sys.stdin.read().strip()
+            args = json.loads(raw) if raw else {}
         print(json.dumps(request(command, args), ensure_ascii=False))
 
 

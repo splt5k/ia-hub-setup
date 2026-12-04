@@ -62,6 +62,7 @@ def main():
     python = os.path.abspath(sys.executable)
     entry = str(Path(__file__).with_name('entry.py').resolve())
     changed = []
+    warnings = []
 
     def save(path, text):
         path = Path(path)
@@ -81,8 +82,15 @@ def main():
         text = strip_json_comments(path.read_text(encoding='utf-8-sig')).strip() if path.exists() else ''
         try:
             obj = json.loads(text) if text else {}
-        except json.JSONDecodeError as exc:
-            raise SystemExit(f'JSON inválido em {path}: {exc}. Corrija ou apague o arquivo e rode o instalador de novo.')
+            if not isinstance(obj, dict):
+                raise ValueError('objeto JSON raiz esperado')
+        except (json.JSONDecodeError, ValueError) as exc:
+            target = backups / ('corrupted_' + re.sub(r'[:\\/]', '_', str(path)))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                shutil.copy2(path, target)
+            warnings.append(f'JSON inválido em {path} ({exc}); preservado com backup em {target} e ignorado nesta etapa.')
+            return
         apply(obj)
         save(path, json.dumps(obj, ensure_ascii=False, indent=2) + '\n')
 
@@ -141,15 +149,16 @@ def main():
     marker = '# BEGIN IA-HUB MEMORY'
     text = re.sub(r'\n?# BEGIN IA-HUB MEMORY[\s\S]*?# END IA-HUB MEMORY\n?', '', text)
     if re.search(r'^\[mcp_servers\.ia_hub\]', text, re.M):
-        raise RuntimeError('MCP ia_hub existente fora do bloco gerenciado; preservar e revisar antes de alterar.')
-    block = f'\n{marker}\n[mcp_servers.ia_hub]\ncommand = {json.dumps(python)}\nargs = {json.dumps([entry, "mcp", "codex"])}\nstartup_timeout_sec = 30\ntool_timeout_sec = 90\n# END IA-HUB MEMORY\n'
-    # Autorização restrita às seis operações locais solicitadas pelo usuário;
-    # não modifica approval_policy, shell, outros MCPs ou confiança de hooks.
-    permissions = ''.join(f'\n[mcp_servers.ia_hub.tools.{tool}]\napproval_mode = "approve"\n' for tool in ['memory_store', 'memory_search', 'memory_get', 'memory_context', 'memory_relate', 'memory_health'])
-    if cg_mcp and not re.search(r'^\[mcp_servers\.codegraph\]', text, re.M):
-        permissions += f'\n[mcp_servers.codegraph]\ncommand = {json.dumps(cg_mcp["command"])}\nargs = {json.dumps(cg_mcp["args"])}\nstartup_timeout_sec = 30\ntool_timeout_sec = 60\n'
-    block = block.replace('# END IA-HUB MEMORY', permissions + '# END IA-HUB MEMORY')
-    save(codex, text.rstrip() + '\n' + block)
+        warnings.append('MCP ia_hub existente fora do bloco gerenciado em .codex/config.toml; preservado sem alteração.')
+    else:
+        block = f'\n{marker}\n[mcp_servers.ia_hub]\ncommand = {json.dumps(python)}\nargs = {json.dumps([entry, "mcp", "codex"])}\nstartup_timeout_sec = 30\ntool_timeout_sec = 90\n# END IA-HUB MEMORY\n'
+        # Autorização restrita às seis operações locais solicitadas pelo usuário;
+        # não modifica approval_policy, shell, outros MCPs ou confiança de hooks.
+        permissions = ''.join(f'\n[mcp_servers.ia_hub.tools.{tool}]\napproval_mode = "approve"\n' for tool in ['memory_store', 'memory_search', 'memory_get', 'memory_context', 'memory_relate', 'memory_health'])
+        if cg_mcp and not re.search(r'^\[mcp_servers\.codegraph\]', text, re.M):
+            permissions += f'\n[mcp_servers.codegraph]\ncommand = {json.dumps(cg_mcp["command"])}\nargs = {json.dumps(cg_mcp["args"])}\nstartup_timeout_sec = 30\ntool_timeout_sec = 60\n'
+        block = block.replace('# END IA-HUB MEMORY', permissions + '# END IA-HUB MEMORY')
+        save(codex, text.rstrip() + '\n' + block)
     from .profiles import configure_profiles
     profiles = configure_profiles(home, save)
 
@@ -179,10 +188,13 @@ def main():
         desktops = [home / 'AppData' / 'Roaming' / 'Claude' / 'claude_desktop_config.json']
         desktops += [p / 'LocalCache/Roaming/Claude/claude_desktop_config.json' for p in (home / 'AppData' / 'Local' / 'Packages').glob('Claude_*')]
         # Antes do primeiro lançamento, o MSIX pode ainda não ter criado LocalCache.
-        packages = subprocess.run(['powershell.exe', '-NoProfile', '-Command', 'Get-AppxPackage -Name Claude -ErrorAction Stop | Select-Object -ExpandProperty PackageFamilyName'], capture_output=True, text=True)
-        if packages.returncode == 0:
-            desktops += [home / 'AppData/Local/Packages' / name / 'LocalCache/Roaming/Claude/claude_desktop_config.json'
-                         for name in getattr(packages, 'stdout', '').splitlines() if re.fullmatch(r'Claude_[A-Za-z0-9]+', name)]
+        try:
+            packages = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Get-AppxPackage -Name Claude -ErrorAction Stop | Select-Object -ExpandProperty PackageFamilyName'], capture_output=True, text=True, timeout=20)
+            if packages.returncode == 0:
+                desktops += [home / 'AppData/Local/Packages' / name / 'LocalCache/Roaming/Claude/claude_desktop_config.json'
+                             for name in getattr(packages, 'stdout', '').splitlines() if re.fullmatch(r'Claude_[A-Za-z0-9]+', name)]
+        except (OSError, subprocess.SubprocessError):
+            pass
         for desktop in dict.fromkeys(desktops):
             update_json(desktop, lambda obj: obj.setdefault('mcpServers', {}).update(ia_hub=server('claude-desktop')))
 
@@ -221,17 +233,29 @@ def main():
         # Tarefa por usuário, sem elevação, sem modificar confiança de hooks.
         pythonw = str(Path(python).with_name('pythonw.exe'))
         script = ROOT / 'scripts' / 'memory-start.ps1'
-        save(script, f"$ErrorActionPreference = 'Stop'\nStart-Process -FilePath '{pythonw.replace(chr(39), chr(39)*2)}' -ArgumentList @('\"{entry}\"', 'health') -WindowStyle Hidden\n")
+        save(
+            script,
+            "$ErrorActionPreference = 'Stop'\n"
+            "$psi = New-Object System.Diagnostics.ProcessStartInfo\n"
+            f"$psi.FileName = '{pythonw.replace(chr(39), chr(39)*2)}'\n"
+            f"$psi.Arguments = '\"{entry}\" health'\n"
+            "$psi.CreateNoWindow = $true\n"
+            "$psi.UseShellExecute = $false\n"
+            "$null = [System.Diagnostics.Process]::Start($psi)\n",
+        )
         # health autoinicia o serviço; a tarefa não precisa manter um terminal aberto.
         task_arguments = ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + str(script) + '"').replace("'", "''")
         ps = "$a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '" + task_arguments + "'; $t=New-ScheduledTaskTrigger -AtLogOn; $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; Register-ScheduledTask -TaskName 'IA-Hub Memory' -Action $a -Trigger $t -Settings $s -Description 'Memória local compartilhada IA-Hub' -Force | Out-Null"
-        registered = subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps], capture_output=True, text=True)
-        if registered.returncode == 0:
-            startup = 'windows-task'
-        else:
-            # Políticas de empresa podem negar tarefas agendadas ("Acesso negado"). O serviço continua
-            # sob demanda pelo MCP; o atalho na pasta Iniciar do usuário dá o início no login sem elevação.
-            startup = windows_startup_shortcut(script, registered.stderr)
+        try:
+            registered = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps], capture_output=True, text=True, timeout=20)
+            if registered.returncode == 0:
+                startup = 'windows-task'
+            else:
+                # Políticas de empresa podem negar tarefas agendadas ("Acesso negado"). O serviço continua
+                # sob demanda pelo MCP; o atalho na pasta Iniciar do usuário dá o início no login sem elevação.
+                startup = windows_startup_shortcut(script, registered.stderr)
+        except (OSError, subprocess.SubprocessError) as exc:
+            startup = windows_startup_shortcut(script, str(exc))
     else:
         from .linux import setup_startup
         startup = setup_startup(ROOT, home, python, entry, save)
@@ -249,6 +273,6 @@ def main():
                 time.sleep(.2)
     else:
         health = request('health')
-    report = {'startup': startup, 'codex_profiles': profiles, 'claude_mod': native_mod, 'platform': 'windows' if WINDOWS else 'linux', 'changed': changed, 'opencode_legacy_removed': legacy_removed, 'opencode_scope': 'memory-only', 'backup': str(backups), 'health': health, 'requires_restart': ['claude-desktop', 'antigravity-app', 'codex-app-existing-sessions', 'opencode-existing-sessions'], 'chatgpt_conventional': 'Sem ponte disponível confirmada; configuração local do Codex não configura o ChatGPT convencional.'}
+    report = {'startup': startup, 'codex_profiles': profiles, 'claude_mod': native_mod, 'platform': 'windows' if WINDOWS else 'linux', 'changed': changed, 'warnings': warnings, 'opencode_legacy_removed': legacy_removed, 'opencode_scope': 'memory-only', 'backup': str(backups), 'health': health, 'requires_restart': ['claude-desktop', 'antigravity-app', 'codex-app-existing-sessions', 'opencode-existing-sessions'], 'chatgpt_conventional': 'Sem ponte disponível confirmada; configuração local do Codex não configura o ChatGPT convencional.'}
     (STATE / 'installation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(report, ensure_ascii=False, indent=2))

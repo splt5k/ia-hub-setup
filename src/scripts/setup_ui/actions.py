@@ -38,6 +38,19 @@ class Controller:
         if preview:
             self.log('info', 'Prévia ativa: operações que alteram a máquina estão bloqueadas.')
 
+    def _consume_log_line(self, line):
+        if line.startswith('IA_HUB_EVENT:'):
+            try:
+                event = json.loads(line.split(':', 1)[1])
+                self.phase(event['phase'], event.get('status', 'running'))
+                return
+            except (ValueError, KeyError):
+                pass
+        line = line.strip()
+        if line:
+            level = 'error' if re.search(r'(?i)falha|failed|exception|erro[: ]', line) else 'info'
+            self.log(level, line)
+
     def log(self, level, message):
         with self.lock:
             self.job['logs'].append({'time': datetime.now().strftime('%H:%M:%S'), 'level': level, 'message': redact(message)[:4000]})
@@ -140,22 +153,44 @@ class Controller:
                         env['IA_HUB_FORCE_COMPONENTS'] = env['IA_HUB_COMPONENTS']
                     command = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(self.root / 'install.ps1')] if os.name == 'nt' else ['bash', str(self.root / 'instalar.sh'), '--cli', '--desktop' if os.environ.get('IA_HUB_INSTALL_MODE') == 'desktop' else '--headless']
                     self.log('info', 'Executando o instalador compartilhado. Componentes existentes e dados serão preservados.')
-                    worker = subprocess.Popen(command, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-                    for line in worker.stdout:
-                        if line.startswith('IA_HUB_EVENT:'):
-                            try:
-                                event = json.loads(line.split(':', 1)[1])
-                                self.phase(event['phase'], event.get('status', 'running'))
-                                continue
-                            except (ValueError, KeyError):
-                                pass
-                        line = line.strip()
-                        if line:
-                            level = 'error' if re.search(r'(?i)falha|failed|exception', line) else 'info'
-                            self.log(level, line)
+                    setup_dir = self.root / 'contexto/.setup'
+                    setup_dir.mkdir(parents=True, exist_ok=True)
+                    log_path = setup_dir / 'last-run.log'
+                    # Arquivo em vez de stdout=PIPE evita deadlock no Windows quando processos em
+                    # background (daemon/tray) herdam descritores abertos do processo pai.
+                    import time
+                    with log_path.open('w', encoding='utf-8', errors='replace') as sink:
+                        worker = subprocess.Popen(
+                            command,
+                            cwd=self.root,
+                            env=env,
+                            stdin=subprocess.DEVNULL,
+                            stdout=sink,
+                            stderr=subprocess.STDOUT,
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+                        )
+                    with log_path.open('r', encoding='utf-8', errors='replace') as reader:
+                        remainder = ''
+                        while True:
+                            chunk = reader.read()
+                            if chunk:
+                                data = remainder + chunk
+                                lines = data.splitlines(keepends=True)
+                                remainder = ''
+                                for entry in lines:
+                                    if entry.endswith(('\n', '\r')):
+                                        self._consume_log_line(entry)
+                                    else:
+                                        remainder = entry
+                            if worker.poll() is not None:
+                                tail = reader.read()
+                                for entry in (remainder + tail).splitlines():
+                                    self._consume_log_line(entry)
+                                break
+                            time.sleep(0.15)
                     code = worker.wait()
                     if code not in (0, 2):
-                        raise RuntimeError(f'Instalador terminou com código {code}. Consulte o log para corrigir e tentar novamente.')
+                        raise RuntimeError(f'Instalador terminou com código {code}. Consulte o log ({log_path}) para corrigir e tentar novamente.')
                     if code == 2:
                         self.log('warning', 'Instalação parcial: há componentes pendentes no relatório.')
             refreshed = discover(self.root)

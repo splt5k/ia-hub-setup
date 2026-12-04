@@ -1,6 +1,53 @@
 ﻿# Functions only: safe to dot-source for diagnostics/tests.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $script:HubRoot = Split-Path $PSScriptRoot -Parent
+
+function Invoke-HubDownload([string]$url, [string]$outFile, [int]$timeoutSec = 45, [int]$retries = 3) {
+    $lastError = $null
+    for ($i = 1; $i -le $retries; $i++) {
+        try {
+            Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec $timeoutSec -OutFile $outFile
+            return
+        } catch {
+            $lastError = $_
+            if ($i -lt $retries) { Start-Sleep -Seconds (2 * $i) }
+        }
+    }
+    throw "Falha ao baixar $url apos $retries tentativas: $($lastError.Exception.Message)"
+}
+
+function Invoke-HubProcess([string]$exe, [string[]]$argList, [int]$timeoutSec = 180) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = (($argList | ForEach-Object {
+        if ($_ -match '[\s"]') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ }
+    }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    $outHandler = [System.Diagnostics.DataReceivedEventHandler]{ param($s, $e) if ($null -ne $e.Data) { [Console]::Out.WriteLine($e.Data) } }
+    $errHandler = [System.Diagnostics.DataReceivedEventHandler]{ param($s, $e) if ($null -ne $e.Data) { [Console]::Out.WriteLine($e.Data) } }
+    $proc.add_OutputDataReceived($outHandler)
+    $proc.add_ErrorDataReceived($errHandler)
+    $null = $proc.Start()
+    $proc.StandardInput.Close()
+    $proc.BeginOutputReadLine()
+    $proc.BeginErrorReadLine()
+    if (-not $proc.WaitForExit($timeoutSec * 1000)) {
+        try { $proc.Kill() } catch {}
+        throw "Processo $exe excedeu o limite de ${timeoutSec}s e foi encerrado."
+    }
+    $proc.WaitForExit()
+    return $proc.ExitCode
+}
 
 function Write-HubEvent($phase, $status) {
     if ($env:IA_HUB_UI_WORKER -eq '1') { Write-Host ('IA_HUB_EVENT:' + (@{phase=$phase;status=$status} | ConvertTo-Json -Compress)) }
@@ -14,6 +61,8 @@ function Update-HubPath {
 
 function Find-HubUv {
     Update-HubPath
+    $localUv = Join-Path $script:HubRoot '.tools\uv\uv.exe'
+    if (Test-Path -LiteralPath $localUv) { return $localUv }
     $cmd = Get-Command uv.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
 }
@@ -22,11 +71,11 @@ function Invoke-HubUvInstaller {
     $dir = Join-Path $script:HubRoot '.tools\uv'
     New-Item -ItemType Directory -Force $dir | Out-Null
     $file = Join-Path $dir 'install.ps1'
-    Invoke-WebRequest 'https://astral.sh/uv/0.11.24/install.ps1' -UseBasicParsing -OutFile $file
+    Invoke-HubDownload 'https://astral.sh/uv/0.11.24/install.ps1' $file
     $oldDir = $env:UV_INSTALL_DIR; $oldPath = $env:UV_NO_MODIFY_PATH
     try {
         $env:UV_INSTALL_DIR = $dir; $env:UV_NO_MODIFY_PATH = '1'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file | Out-Host
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'uv installer failed.' }
     } finally { $env:UV_INSTALL_DIR = $oldDir; $env:UV_NO_MODIFY_PATH = $oldPath }
 }
@@ -73,14 +122,14 @@ function Install-HubPackage($id, $source = 'winget') {
     Ensure-HubWinget
     $args = @('install', '--id', $id, '--exact', '--source', $source, '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')
     if ($source -eq 'winget') { $args += @('--scope','user') }
-    & winget.exe @args | Out-Host
+    $exitCode = Invoke-HubProcess 'winget.exe' $args 240
     # 0 = Sucesso
     # -1978335189 (0x8A15002B) = WINGET_INST_UPDATE_NOT_APPLICABLE (já instalado e atualizado)
     # -1978335187 (0x8A15002D) = WINGET_INST_PACKAGE_ALREADY_INSTALLED (já instalado)
     # -1978335167 (0x8A150041) = WINGET_INST_UPGRADE_NOT_APPLICABLE
     # 3010 / 1641 = Reinicialização necessária / agendada
     $okCodes = @(0, -1978335189, -1978335187, -1978335167, 3010, 1641)
-    if ($LASTEXITCODE -notin $okCodes) { throw "winget $id exit $LASTEXITCODE" }
+    if ($exitCode -notin $okCodes) { throw "winget $id exit $exitCode" }
 }
 
 function Ensure-HubPackage($name, $id, [scriptblock]$detect, $source = 'winget', [scriptblock]$installer) {
@@ -109,9 +158,9 @@ function Install-HubNativeScript($url, $name) {
     $dir = if ($env:IA_HUB_WORK_DIR) { $env:IA_HUB_WORK_DIR } else { Join-Path $script:HubRoot '.tools' }
     New-Item -ItemType Directory -Force $dir | Out-Null
     $file = Join-Path $dir "$name-install.ps1"
-    Invoke-WebRequest $url -UseBasicParsing -OutFile $file
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "$name installer exit $LASTEXITCODE" }
+    Invoke-HubDownload $url $file
+    $exitCode = Invoke-HubProcess 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $file) 240
+    if ($exitCode -ne 0) { throw "$name installer exit $exitCode" }
 }
 
 function Install-HubOpenCode {
@@ -119,7 +168,7 @@ function Install-HubOpenCode {
     $dir = if ($env:IA_HUB_WORK_DIR) { $env:IA_HUB_WORK_DIR } else { Join-Path $script:HubRoot '.tools' }
     New-Item -ItemType Directory -Force $dir | Out-Null
     $zip = Join-Path $dir 'opencode.zip'
-    Invoke-WebRequest 'https://github.com/anomalyco/opencode/releases/download/v1.18.33/opencode-windows-x64-baseline.zip' -UseBasicParsing -OutFile $zip
+    Invoke-HubDownload 'https://github.com/anomalyco/opencode/releases/download/v1.18.33/opencode-windows-x64-baseline.zip' $zip 90 3
     if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'D69FCDF88552EACF8BD3140015E629941F284B603A25FA53BB565BD3BECBF59A') { throw 'OpenCode SHA256 mismatch.' }
     $dest = "$env:LOCALAPPDATA\IA-Hub\bin"
     New-Item -ItemType Directory -Force $dest | Out-Null

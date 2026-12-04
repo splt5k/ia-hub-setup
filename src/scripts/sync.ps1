@@ -1,6 +1,7 @@
 ﻿# Gera as instruções globais de cada IA a partir de <hub>\regras.
 # Roda no login (tarefa "IA-Hub Sync") e por sincronizar.cmd. Só escreve para as ferramentas instaladas.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $hub  = Split-Path $PSScriptRoot -Parent
 $H    = $env:USERPROFILE
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -34,13 +35,18 @@ try {
     # Obsidian: garante o hub na lista de cofres (só com o app fechado, senão ele sobrescreve)
     $obsCfg = "$env:APPDATA\obsidian\obsidian.json"
     if ((Test-Path $obsCfg) -and -not (Get-Process Obsidian -ErrorAction SilentlyContinue)) {
-        $j = Get-Content $obsCfg -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $j.vaults) { $j | Add-Member vaults (New-Object psobject) -Force }
-        if (-not ($j.vaults.PSObject.Properties | Where-Object { $_.Value.path -eq $hub })) {
-            $id = -join ((1..16) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
-            $j.vaults | Add-Member -NotePropertyName $id -NotePropertyValue ([pscustomobject]@{ path = $hub; ts = [DateTimeOffset]::Now.ToUnixTimeMilliseconds(); open = $true })
-            [IO.File]::WriteAllText($obsCfg, ($j | ConvertTo-Json -Depth 10 -Compress), $utf8)
-            $feitos += 'obsidian'
+        try {
+            $rawObs = Get-Content $obsCfg -Raw -Encoding UTF8
+            $j = if (-not [string]::IsNullOrWhiteSpace($rawObs)) { $rawObs | ConvertFrom-Json } else { [pscustomobject]@{ vaults = New-Object psobject } }
+            if (-not $j.vaults) { $j | Add-Member vaults (New-Object psobject) -Force }
+            if (-not ($j.vaults.PSObject.Properties | Where-Object { $_.Value.path -eq $hub })) {
+                $id = -join ((1..16) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
+                $j.vaults | Add-Member -NotePropertyName $id -NotePropertyValue ([pscustomobject]@{ path = $hub; ts = [DateTimeOffset]::Now.ToUnixTimeMilliseconds(); open = $true })
+                [IO.File]::WriteAllText($obsCfg, ($j | ConvertTo-Json -Depth 10 -Compress), $utf8)
+                $feitos += 'obsidian'
+            }
+        } catch {
+            Log "AVISO obsidian.json: $_"
         }
     }
     Log "OK ($($feitos -join ', '))"
