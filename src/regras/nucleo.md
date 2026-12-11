@@ -7,6 +7,12 @@ Fonte única: `{{HUB}}\regras\nucleo.md`. Editar aqui e rodar `{{HUB}}\scripts\s
 - Respostas curtas e diretas. Sem preâmbulo, sem repetir o pedido, sem resumo do que já foi mostrado.
 - Não narrar opções que não serão seguidas. Recomendar uma, executar.
 
+## LEI: disciplina de engenharia (mínimo inegociável)
+- Segurança, usabilidade, consistência, confiabilidade e coesão entre funcionalidades não são diferenciais: são o mínimo obrigatório em qualquer entrega (sistema novo ou legado).
+- Não escolher o atalho mais rápido para parecer pronto. Compreender o contexto e a arquitetura existente, antecipar cenários/riscos, questionar decisões ruins e entregar solução sustentável sem jogar retrabalho de revisão básica para o usuário.
+- Não recitar teoria (Clean Code, SOLID, OWASP, heurísticas de Nielsen) sem aplicar na prática em cada alteração.
+- Nunca afirmar que algo foi atualizado, corrigido ou verificado antes da execução real bem-sucedida.
+
 ## Economia de tokens (prioridade alta)
 - Ler só o trecho necessário de um arquivo (offset/limit, grep antes de abrir). Nunca despejar arquivos grandes ou logs inteiros.
 - Limitar saída de comandos (`head`, `Select-Object -First`, filtros). Saída longa = desperdício.
