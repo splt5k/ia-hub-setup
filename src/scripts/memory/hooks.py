@@ -21,8 +21,8 @@ def main(client):
                     print('{}')
                     return
                 project = next(iter(event.get('workspacePaths', [])), '')
-                context = request('context', {'query': project.replace('\\', '/').split('/')[-1], 'project': project})
-                print(json.dumps({'injectSteps': [{'ephemeralMessage': json.dumps(context, ensure_ascii=False)}]} if context['memories'] else {}, ensure_ascii=False))
+                context = request('context', {'query': project.replace('\\', '/').split('/')[-1], 'project': project, 'frontal': True})
+                print(json.dumps({'injectSteps': [{'ephemeralMessage': json.dumps(context, ensure_ascii=False)}]} if context['memories'] or context.get('frontal') else {}, ensure_ascii=False))
             else:
                 if event.get('transcriptPath'):
                     request('capture', {'path': event['transcriptPath'], 'client': 'antigravity', 'project': next(iter(event.get('workspacePaths', [])), '')})
@@ -30,8 +30,8 @@ def main(client):
             return
         name = event.get('hook_event_name', '')
         if name in ('SessionStart', 'UserPromptSubmit'):
-            context = request('context', {'query': event.get('prompt', '')[:2000], 'project': event.get('cwd', '')})
-            if context['memories']:
+            context = request('context', {'query': event.get('prompt', '')[:2000], 'project': event.get('cwd', ''), 'frontal': name == 'SessionStart'})
+            if context['memories'] or context.get('frontal'):
                 print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': json.dumps(context, ensure_ascii=False)}}, ensure_ascii=False))
         elif name in ('Stop', 'SessionEnd') and event.get('transcript_path'):
             request('capture', {'path': event['transcript_path'], 'client': client, 'project': event.get('cwd', '')})

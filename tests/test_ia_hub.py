@@ -489,5 +489,39 @@ class InstallerResilience(unittest.TestCase):
         self.assertFalse(captured['flags'] & getattr(subprocess, 'DETACHED_PROCESS', 0))
 
 
+class AutomaticContextIsCurated(unittest.TestCase):
+    """Contexto automático ignora capturas de sessão (eco) e traz bloco fixo com handoff priorizado."""
+
+    def setUp(self):
+        from memory.core import Memory
+        self.root = Path(tempfile.mkdtemp(prefix='ia-hub-ctx-'))
+        (self.root / 'contexto' / 'projetos').mkdir(parents=True)
+        self.memory = Memory(self.root)
+        self.project = 'D:/Dev/demo-proj'
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_curated_record_survives_flood_of_observations(self):
+        # >100 observações melhores no ranking FTS: o filtro tem de agir antes do LIMIT do SQL.
+        for i in range(130):
+            self.memory.store('obs %d' % i, 'zebracorp zebracorp zebracorp ' * 3 + str(i), project=self.project, kind='session-observation', key='o%d' % i)
+        self.memory.store('decisão', 'zebracorp decisão curada', project=self.project, kind='decision', status='validated', key='d1')
+        kinds = [m['kind'] for m in self.memory.context(query='zebracorp', project=self.project)['memories']]
+        self.assertEqual(kinds, ['decision'])
+        explicit = self.memory.search('zebracorp', project=self.project, limit=5)
+        self.assertTrue(any(r['kind'] == 'session-observation' for r in explicit))
+        self.assertTrue(any(m['kind'] == 'session-observation' for m in self.memory.context(query='zebracorp', project=self.project, include_observations=True)['memories']))
+
+    def test_frontal_keeps_handoff_and_respects_cap(self):
+        note = self.root / 'contexto' / 'projetos' / 'demo-proj.md'
+        note.write_text('# demo-proj\n\n## Estado atual\n' + '- item longo\n' * 200 + '\n## Próximos passos\n' + '- passo\n' * 200, encoding='utf-8')
+        self.memory.store('handoff', 'RETOMAR AQUI: passo exato', project='', kind='knowledge', key='handoff:demo-proj')
+        block = self.memory.context(query='', project=self.project, frontal=True).get('frontal', '')
+        self.assertIn('RETOMAR AQUI', block)
+        self.assertLessEqual(len(block), self.memory.FRONTAL_LIMIT)
+        self.assertNotIn('frontal', self.memory.context(query='', project=self.project))
+
+
 if __name__ == '__main__':
     unittest.main()
