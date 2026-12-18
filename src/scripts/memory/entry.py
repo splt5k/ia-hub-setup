@@ -38,6 +38,9 @@ def main():
     elif command == 'install':
         from memory.install import main as run
         run()
+    elif command in ('backup', 'restore'):
+        from memory.backup import main as run
+        run(sys.argv[1:])
     elif command == 'models':
         from memory.models import resolve_all
         print(json.dumps(resolve_all(discover_agy=True), ensure_ascii=False))

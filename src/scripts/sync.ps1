@@ -49,6 +49,23 @@ try {
             Log "AVISO obsidian.json: $_"
         }
     }
+    # Backup da memória para fora do hub: só roda se já configurado (`entry.py backup --dest <pasta>`) e passadas 20 h do último.
+    try {
+        $bkCfg = Join-Path $hub 'contexto\.memory\backup.json'
+        $bkPy  = Join-Path $hub '.memory-runtime\Scripts\python.exe'
+        if ((Test-Path $bkCfg) -and (Test-Path $bkPy)) {
+            $bk = Get-Content $bkCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+            $bkUltimo = if ($bk.last) { [DateTimeOffset]::FromUnixTimeSeconds([long]$bk.last).LocalDateTime } else { [datetime]::MinValue }
+            if (-not (Test-Path (Split-Path $bk.dest -Qualifier))) {
+                Log "AVISO backup: destino indisponível ($($bk.dest))"
+            } elseif (((Get-Date) - $bkUltimo).TotalHours -ge 20) {
+                $null = & $bkPy (Join-Path $PSScriptRoot 'memory\entry.py') backup
+                if ($LASTEXITCODE -eq 0) { $feitos += 'backup' } else { Log "AVISO backup: código de saída $LASTEXITCODE" }
+            }
+        }
+    } catch {
+        Log "AVISO backup: $_"
+    }
     Log "OK ($($feitos -join ', '))"
 } catch {
     Log "ERRO: $_"

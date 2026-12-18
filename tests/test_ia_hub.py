@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -521,6 +522,71 @@ class AutomaticContextIsCurated(unittest.TestCase):
         self.assertIn('RETOMAR AQUI', block)
         self.assertLessEqual(len(block), self.memory.FRONTAL_LIMIT)
         self.assertNotIn('frontal', self.memory.context(query='', project=self.project))
+
+
+class BackupRoundTrip(unittest.TestCase):
+    """Backup para fora do hub + restauração em raiz nova devolve os mesmos dados e se recusa a sobrescrever às cegas."""
+
+    def setUp(self):
+        from memory import backup
+        from memory.core import Memory
+        self.backup = backup
+        self.tmp = Path(tempfile.mkdtemp(prefix='ia-hub-bkp-'))
+        self.root = self.tmp / 'hub'
+        (self.root / 'contexto' / 'projetos').mkdir(parents=True)
+        (self.root / 'regras').mkdir()
+        (self.root / 'regras' / 'nucleo.md').write_text('regra', encoding='utf-8')
+        (self.root / 'contexto' / 'projetos' / 'p.md').write_text('# p', encoding='utf-8')
+        self.memory = Memory(self.root)
+        self.memory.store('t', 'conteúdo curado', project='D:/x', kind='decision', status='validated', key='k1')
+        self._cfg, self._state = backup.CONFIG, backup.STATE
+        backup.STATE, backup.CONFIG = self.tmp / 'state', self.tmp / 'state' / 'backup.json'
+
+    def tearDown(self):
+        self.backup.CONFIG, self.backup.STATE = self._cfg, self._state
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_roundtrip_and_safety(self):
+        dest = self.tmp / 'externo'
+        info = self.backup.backup(dest=dest, root=self.root)
+        self.assertEqual(info['records'], 1)
+        self.assertTrue((Path(info['path']) / 'regras' / 'nucleo.md').is_file())
+        self.assertFalse(list(dest.glob('.tmp-*')))
+        new_root = self.tmp / 'novo'
+        out = self.backup.restore(info['path'], root=new_root)
+        self.assertEqual(out['records'], 1)
+        from memory.core import Memory
+        restored = Memory(new_root)
+        self.assertEqual([m['content'] for m in restored.search('curado', project='D:/x')], ['conteúdo curado'])
+        self.assertTrue((new_root / 'contexto' / 'projetos' / 'p.md').is_file())
+        # destino dentro do hub é recusado
+        with self.assertRaises(SystemExit):
+            self.backup.backup(dest=self.root / 'bk', root=self.root)
+        # banco adulterado é detectado antes de restaurar
+        db = Path(info['path']) / 'contexto' / '.memory' / 'memory.sqlite3'
+        with open(db, 'ab') as f:
+            f.write(b'x')
+        with self.assertRaises(SystemExit):
+            self.backup.restore(info['path'], root=self.tmp / 'outro')
+
+    def test_config_with_bom_is_read(self):
+        self.backup.STATE.mkdir(parents=True)
+        self.backup.CONFIG.write_bytes(b'\xef\xbb\xbf' + json.dumps({'dest': 'X:/b', 'keep': 3}).encode())
+        self.assertEqual(self.backup.load_config()['dest'], 'X:/b')
+
+    def test_restore_keeps_previous_db_and_rotation(self):
+        dest = self.tmp / 'externo'
+        for _ in range(3):
+            info = self.backup.backup(dest=dest, keep=2, root=self.root)
+            time.sleep(1.1)
+        self.assertEqual(len([p for p in dest.iterdir() if p.name.startswith('IA-Hub-backup-')]), 2)
+        target = self.tmp / 'existente'
+        from memory.core import Memory
+        Memory(target).store('antigo', 'dado antigo', kind='knowledge', key='a')
+        out = self.backup.restore(info['path'], root=target)
+        kept = list((target / 'contexto' / '.memory').glob('memory.sqlite3.antes-da-restauracao-*'))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(out['records'], 1)
 
 
 if __name__ == '__main__':
