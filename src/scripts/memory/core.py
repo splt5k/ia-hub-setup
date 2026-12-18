@@ -230,7 +230,13 @@ class Memory:
         name = Path(str(project).replace('\\', '/').rstrip('/')).name
         if not name or not re.fullmatch(r'[\w.\- ]+', name):
             return ''
-        cap = lambda text, n: text if len(text) <= n else text[:n - 1] + '…'
+        def cap(text, n):
+            # Corta em fim de linha (sem frase partida ao meio); só corta no meio da linha se não houver quebra útil.
+            if len(text) <= n:
+                return text
+            cut = text[:n - 1]
+            line_end = cut.rfind('\n')
+            return (cut[:line_end] if line_end > n // 2 else cut).rstrip() + '…'
         parts = []
         with self.lock, self.connection() as c:
             row = c.execute("SELECT content,updated FROM records WHERE stable_key=? AND status!='superseded' ORDER BY updated DESC LIMIT 1", ('handoff:' + name,)).fetchone()

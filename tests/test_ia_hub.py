@@ -522,6 +522,10 @@ class AutomaticContextIsCurated(unittest.TestCase):
         self.assertIn('RETOMAR AQUI', block)
         self.assertLessEqual(len(block), self.memory.FRONTAL_LIMIT)
         self.assertNotIn('frontal', self.memory.context(query='', project=self.project))
+        # o corte acontece em fim de linha: nenhuma seção termina com item partido ao meio
+        for section in block.split('\n\n'):
+            last = section.rstrip('…').split('\n')[-1]
+            self.assertIn(last, {'- item longo', '- passo'} | {l for l in section.split('\n') if l.endswith(':') or l.startswith(('Handoff', 'Nota', 'RETOMAR'))}, 'item cortado no meio: ' + repr(last))
 
 
 class BackupRoundTrip(unittest.TestCase):
