@@ -18,7 +18,9 @@ from .client import ROOT, STATE
 
 CONFIG = STATE / 'backup.json'
 PREFIX = 'IA-Hub-backup-'
-TREES = ['Memoria', 'contexto/projetos', 'regras', '.obsidian']
+# unused-nodes: notas arquivadas por falta de uso. Sem elas o daemon novo julga os nós "perdidos", marca todos os registros como sujos
+# e reprojeta tudo a cada ciclo com o lock global preso (health e hooks estouram o tempo).
+TREES = ['Memoria', 'contexto/projetos', 'contexto/.memory/unused-nodes', 'regras', '.obsidian']
 FILES = ['contexto/perfil.md']
 IGNORE = shutil.ignore_patterns('.tmp-*', '*.tmp-*', 'workspace.json')
 

@@ -541,6 +541,8 @@ class BackupRoundTrip(unittest.TestCase):
         (self.root / 'regras').mkdir()
         (self.root / 'regras' / 'nucleo.md').write_text('regra', encoding='utf-8')
         (self.root / 'contexto' / 'projetos' / 'p.md').write_text('# p', encoding='utf-8')
+        (self.root / 'contexto' / '.memory' / 'unused-nodes').mkdir(parents=True)
+        (self.root / 'contexto' / '.memory' / 'unused-nodes' / 'abc123-assunto.md').write_text('arquivada', encoding='utf-8')
         self.memory = Memory(self.root)
         self.memory.store('t', 'conteúdo curado', project='D:/x', kind='decision', status='validated', key='k1')
         self._cfg, self._state = backup.CONFIG, backup.STATE
@@ -563,6 +565,12 @@ class BackupRoundTrip(unittest.TestCase):
         restored = Memory(new_root)
         self.assertEqual([m['content'] for m in restored.search('curado', project='D:/x')], ['conteúdo curado'])
         self.assertTrue((new_root / 'contexto' / 'projetos' / 'p.md').is_file())
+        # nós arquivados voltam junto: sem eles o daemon reprojetaria todos os registros a cada ciclo
+        self.assertEqual((new_root / 'contexto' / '.memory' / 'unused-nodes' / 'abc123-assunto.md').read_text(encoding='utf-8'), 'arquivada')
+        restored.reconcile()
+        import sqlite3
+        with sqlite3.connect(new_root / 'contexto' / '.memory' / 'memory.sqlite3') as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM records WHERE dirty=1').fetchone()[0], 0)
         # destino dentro do hub é recusado
         with self.assertRaises(SystemExit):
             self.backup.backup(dest=self.root / 'bk', root=self.root)
