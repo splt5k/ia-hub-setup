@@ -573,6 +573,50 @@ class BackupRoundTrip(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.backup.restore(info['path'], root=self.tmp / 'outro')
 
+    def _corrupt_fts(self):
+        import sqlite3
+        db = self.root / 'contexto' / '.memory' / 'memory.sqlite3'
+        for i in range(30):
+            self.memory.store('t%d' % i, 'alfa beta gamma %d texto' % i * 3, project='D:/x', key='c%d' % i)
+        c = sqlite3.connect(db)
+        c.execute("UPDATE text_search_data SET block=x'0102030405' WHERE id>1")
+        c.commit()
+        c.close()
+        return db
+
+    def test_corrupt_fts_does_not_block_backup_and_can_be_repaired(self):
+        db = self._corrupt_fts()
+        self.assertEqual(self.backup.integrity(db)[0], 'fts_only')
+        info = self.backup.backup(dest=self.tmp / 'externo', root=self.root)
+        self.assertEqual(info['integrity'], 'fts_only')
+        self.assertTrue(info['warnings'])
+        out = self.backup.restore(info['path'], root=self.tmp / 'novo')  # restauração aceita o que o manifest declarou
+        self.assertEqual(out['records'], 31)
+        result = self.backup.repair_fts(root=self.root)
+        self.assertTrue(result['repaired'])
+        self.assertTrue(Path(result['safety_copy']).is_file())
+        self.assertEqual(self.backup.integrity(db)[0], 'ok')
+        self.assertEqual(len(self.memory.search('alfa', project='D:/x', limit=5)), 5)
+        self.assertFalse(self.backup.repair_fts(root=self.root)['repaired'])  # idempotente: nada a fazer
+
+    def test_only_fts_damage_is_tolerated(self):
+        c = self.backup.classify_integrity
+        self.assertEqual(c(['ok']), 'ok')
+        self.assertEqual(c(['fts5: corrupt structure record for table "text_search"']), 'fts_only')
+        self.assertEqual(c(['malformed inverted index for FTS5 table main.text_search']), 'fts_only')
+        real = '*** in database main *** Page 5: btreeInitPage() returns error code 11'
+        self.assertEqual(c([real]), real)
+        self.assertIn('Page 5', c(['malformed inverted index for FTS5 table main.text_search', real]))  # misto: não é só FTS
+        self.assertNotIn(c([]), ('ok', 'fts_only'))
+
+    def test_repair_refuses_when_damage_goes_beyond_fts(self):
+        real = '*** in database main *** Page 5: btreeInitPage() returns error code 11'
+        with unittest.mock.patch.object(self.backup, 'integrity', return_value=(real, 1, 1)):
+            with self.assertRaises(SystemExit) as ctx:
+                self.backup.repair_fts(root=self.root)
+        self.assertIn('restaure um backup', str(ctx.exception))
+        self.assertFalse(list((self.root / 'contexto' / '.memory').glob('*antes-reparo*')))  # nada foi alterado
+
     def test_config_with_bom_is_read(self):
         self.backup.STATE.mkdir(parents=True)
         self.backup.CONFIG.write_bytes(b'\xef\xbb\xbf' + json.dumps({'dest': 'X:/b', 'keep': 3}).encode())

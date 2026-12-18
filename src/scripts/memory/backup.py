@@ -6,6 +6,7 @@ Ficam de fora o que se recria sozinho (modelos de embedding, tmp, snapshots) e o
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sqlite3
 import sys
@@ -42,12 +43,25 @@ def sha256(path):
     return h.hexdigest()
 
 
+FTS_LINE = re.compile(r'text_search|fts5|inverted index', re.I)
+
+
+def classify_integrity(lines):
+    if lines == ['ok']:
+        return 'ok'
+    if lines and all(FTS_LINE.search(line) for line in lines):
+        return 'fts_only'
+    return '; '.join(lines[:3]) or 'sem resposta do integrity_check'
+
+
 def integrity(db):
+    """('ok' | 'fts_only' | <mensagem>, registros, vetores). 'fts_only': só o índice de busca textual está
+    corrompido; ele é derivado dos registros e se reconstrói com `repair-fts`, então não impede backup."""
     with closing(sqlite3.connect(f'file:{Path(db).as_posix()}?mode=ro', uri=True)) as c:  # `with conn` não fecha: handle aberto bloqueia rename no Windows
-        verdict = c.execute('PRAGMA integrity_check').fetchone()[0]
+        lines = [r[0] for r in c.execute('PRAGMA integrity_check')]
         records = c.execute('SELECT count(*) FROM records').fetchone()[0]
         vectors = c.execute("SELECT count(*) FROM records WHERE vector IS NOT NULL AND vector!=''").fetchone()[0]
-    return verdict, records, vectors
+    return classify_integrity(lines), records, vectors
 
 
 def inside(path, parent):
@@ -84,7 +98,7 @@ def backup(dest=None, keep=None, root=ROOT):
         src.close()
         dst.close()
         verdict, records, vectors = integrity(db_dst)
-        if verdict != 'ok':
+        if verdict not in ('ok', 'fts_only'):
             raise RuntimeError('Banco copiado falhou na verificação de integridade: ' + verdict)
         for rel in TREES:
             if (root / rel).is_dir():
@@ -94,7 +108,8 @@ def backup(dest=None, keep=None, root=ROOT):
                 (work / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(root / rel, work / rel)
         manifest = {'created': time.strftime('%Y-%m-%dT%H:%M:%S'), 'source': str(root), 'records': records,
-                    'vectors': vectors, 'db_sha256': sha256(db_dst), 'format': 1,
+                    'vectors': vectors, 'db_sha256': sha256(db_dst), 'format': 1, 'integrity': verdict,
+                    'warnings': ['Índice de busca textual (FTS) corrompido no banco de origem; rode `entry.py repair-fts`.'] if verdict == 'fts_only' else [],
                     'files': sum(1 for p in work.rglob('*') if p.is_file())}
         (work / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
         work.rename(final)
@@ -118,7 +133,7 @@ def restore(source, root=ROOT):
     if sha256(db_src) != manifest['db_sha256']:
         raise SystemExit('Backup corrompido: hash do banco não confere com o manifest.')
     verdict, records, _ = integrity(db_src)
-    if verdict != 'ok' or records != manifest['records']:
+    if verdict not in ('ok', 'fts_only') or records != manifest['records'] or verdict != manifest.get('integrity', 'ok'):
         raise SystemExit(f'Backup corrompido: integridade={verdict}, registros={records}.')
     if root == Path(ROOT).resolve():
         try:
@@ -152,6 +167,32 @@ def restore(source, root=ROOT):
     return {'restored_to': str(root), 'records': records, 'previous_db_kept_as': kept}
 
 
+def repair_fts(root=ROOT):
+    """Reconstrói o índice de busca textual a partir dos registros (que não são tocados), com cópia de segurança antes."""
+    db = Path(root) / 'contexto' / '.memory' / 'memory.sqlite3'
+    if not db.is_file():
+        raise SystemExit('Banco não encontrado: ' + str(db))
+    before, records, _ = integrity(db)
+    if before == 'ok':
+        return {'repaired': False, 'reason': 'índice íntegro; nada a fazer', 'records': records}
+    if before != 'fts_only':
+        raise SystemExit('Há corrupção além do índice FTS (' + before + '). Não é seguro reconstruir sozinho: restaure um backup.')
+    safety = db.with_name('memory.sqlite3.antes-reparo-fts-' + time.strftime('%Y%m%d-%H%M%S'))
+    src = sqlite3.connect(f'file:{db.as_posix()}?mode=ro', uri=True)
+    dst = sqlite3.connect(safety)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+    with closing(sqlite3.connect(db, timeout=60)) as c:
+        c.execute("INSERT INTO text_search(text_search) VALUES('rebuild')")
+        c.commit()
+    after, records_after, _ = integrity(db)
+    if after != 'ok' or records_after != records:
+        raise SystemExit(f'Reparo não confirmado (integridade={after}, registros {records}->{records_after}). Cópia de segurança: {safety}')
+    return {'repaired': True, 'records': records_after, 'safety_copy': str(safety)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='entry.py backup|restore')
     sub = parser.add_subparsers(dest='action', required=True)
@@ -161,6 +202,12 @@ def main(argv=None):
     r = sub.add_parser('restore')
     r.add_argument('source')
     r.add_argument('--root')
+    sub.add_parser('repair-fts')
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
-    result = backup(args.dest, args.keep) if args.action == 'backup' else restore(args.source, args.root or ROOT)
+    if args.action == 'backup':
+        result = backup(args.dest, args.keep)
+    elif args.action == 'restore':
+        result = restore(args.source, args.root or ROOT)
+    else:
+        result = repair_fts()
     print(json.dumps(result, ensure_ascii=False, indent=2))

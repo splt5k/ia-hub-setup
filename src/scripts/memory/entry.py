@@ -38,7 +38,7 @@ def main():
     elif command == 'install':
         from memory.install import main as run
         run()
-    elif command in ('backup', 'restore'):
+    elif command in ('backup', 'restore', 'repair-fts'):
         from memory.backup import main as run
         run(sys.argv[1:])
     elif command == 'models':
