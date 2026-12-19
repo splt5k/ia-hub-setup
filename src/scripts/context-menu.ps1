@@ -101,7 +101,6 @@ $Tools = @(
         Args      = @('--dangerously-skip-permissions', '--model', $DynamicModels.ClaudeModel, '--advisor', $DynamicModels.ClaudeAdvisor, '--chrome')
         Env       = @{ CLAUDE_CODE_SUBAGENT_MODEL = $DynamicModels.ClaudeSub }
         IconFiles = @(
-            "$env:LOCALAPPDATA\AgentesIA\icons\ClaudeCLI.ico",
             "$env:LOCALAPPDATA\AnthropicClaude\app.ico",
             "$env:LOCALAPPDATA\AnthropicClaude\claude.exe",
             "$env:ProgramFiles\AnthropicClaude\claude.exe"
@@ -122,7 +121,6 @@ $Tools = @(
         Args      = @('--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', '-c', "model=\`"$($DynamicModels.CodexModel)\`"", '-c', 'model_reasoning_effort=\"medium\"', '--search')
         Env       = @{}
         IconFiles = @(
-            "$env:LOCALAPPDATA\AgentesIA\icons\CodexCLI.ico",
             "$env:USERPROFILE\.codex\codex.ico"
         )
         Appx      = @('*Codex*', '*ChatGPT*')
