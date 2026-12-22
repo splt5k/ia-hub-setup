@@ -33,20 +33,53 @@ function Invoke-HubProcess([string]$exe, [string[]]$argList, [int]$timeoutSec = 
     $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $proc = New-Object System.Diagnostics.Process
     $proc.StartInfo = $psi
-    $outHandler = [System.Diagnostics.DataReceivedEventHandler]{ param($s, $e) if ($null -ne $e.Data) { [Console]::Out.WriteLine($e.Data) } }
-    $errHandler = [System.Diagnostics.DataReceivedEventHandler]{ param($s, $e) if ($null -ne $e.Data) { [Console]::Out.WriteLine($e.Data) } }
-    $proc.add_OutputDataReceived($outHandler)
-    $proc.add_ErrorDataReceived($errHandler)
-    $null = $proc.Start()
-    $proc.StandardInput.Close()
-    $proc.BeginOutputReadLine()
-    $proc.BeginErrorReadLine()
-    if (-not $proc.WaitForExit($timeoutSec * 1000)) {
-        try { $proc.Kill() } catch {}
-        throw "Processo $exe excedeu o limite de ${timeoutSec}s e foi encerrado."
+    try {
+        $null = $proc.Start()
+        $proc.StandardInput.Close()
+        # Leitura assincrona na thread principal evita crash do PS 5.1 (PSInvalidOperationException)
+        # que ocorre ao invocar event handlers de stdout/stderr em thread do ThreadPool sem Runspace.
+        $outTask = $proc.StandardOutput.ReadLineAsync()
+        $errTask = $proc.StandardError.ReadLineAsync()
+        $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSec)
+        $exitDrainDeadline = $null
+        while ($true) {
+            $didWork = $false
+            if ($null -ne $outTask -and $outTask.IsCompleted) {
+                $didWork = $true
+                $line = $outTask.GetAwaiter().GetResult()
+                if ($null -eq $line) {
+                    $outTask = $null
+                } else {
+                    [Console]::Out.WriteLine($line)
+                    $outTask = $proc.StandardOutput.ReadLineAsync()
+                }
+            }
+            if ($null -ne $errTask -and $errTask.IsCompleted) {
+                $didWork = $true
+                $line = $errTask.GetAwaiter().GetResult()
+                if ($null -eq $line) {
+                    $errTask = $null
+                } else {
+                    [Console]::Out.WriteLine($line)
+                    $errTask = $proc.StandardError.ReadLineAsync()
+                }
+            }
+            if ($proc.HasExited) {
+                if ($null -eq $outTask -and $null -eq $errTask) { break }
+                if ($null -eq $exitDrainDeadline) { $exitDrainDeadline = [DateTime]::UtcNow.AddSeconds(3) }
+                if ([DateTime]::UtcNow -ge $exitDrainDeadline) { break }
+            } elseif ([DateTime]::UtcNow -ge $deadline) {
+                try { & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null } catch {}
+                try { $proc.Kill() } catch {}
+                throw "Processo $exe excedeu o limite de ${timeoutSec}s e foi encerrado."
+            }
+            if (-not $didWork) { Start-Sleep -Milliseconds 25 }
+        }
+        if (-not $proc.HasExited) { $proc.WaitForExit() }
+        return [int]$proc.ExitCode
+    } finally {
+        $proc.Dispose()
     }
-    $proc.WaitForExit()
-    return $proc.ExitCode
 }
 
 function Write-HubEvent($phase, $status) {
@@ -54,7 +87,17 @@ function Write-HubEvent($phase, $status) {
 }
 
 function Update-HubPath {
-    $extra = @("$env:USERPROFILE\.local\bin", "$env:LOCALAPPDATA\agy\bin", "$env:LOCALAPPDATA\IA-Hub\bin", "$script:HubRoot\.tools\uv", "$env:LOCALAPPDATA\Microsoft\WindowsApps")
+    $extra = @(
+        "$env:USERPROFILE\.local\bin",
+        "$env:LOCALAPPDATA\agy\bin",
+        "$env:LOCALAPPDATA\Programs\Antigravity CLI",
+        "$env:LOCALAPPDATA\IA-Hub\bin",
+        "$script:HubRoot\bin",
+        "$script:HubRoot\.tools\uv",
+        "$env:APPDATA\npm",
+        "$env:LOCALAPPDATA\Microsoft\WinGet\Links",
+        "$env:LOCALAPPDATA\Microsoft\WindowsApps"
+    )
     $paths = ($extra + @($env:PATH, [Environment]::GetEnvironmentVariable('PATH','User'), [Environment]::GetEnvironmentVariable('PATH','Machine'))) -join ';'
     $env:PATH = (($paths -split ';' | Where-Object { $_ } | Select-Object -Unique) -join ';')
 }
@@ -91,8 +134,18 @@ function Find-HubWinget {
     Update-HubPath
     $command = Get-Command winget.exe -ErrorAction SilentlyContinue
     if (-not $command) { return $false }
-    $null = & $command.Source --version
-    return ($LASTEXITCODE -eq 0)
+    try {
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $null = & $command.Source --version 2>$null
+            return ($LASTEXITCODE -eq 0)
+        } finally {
+            $ErrorActionPreference = $prev
+        }
+    } catch {
+        return $false
+    }
 }
 
 function Invoke-HubWingetInstaller {
@@ -120,9 +173,13 @@ function Ensure-HubWinget {
 
 function Install-HubPackage($id, $source = 'winget') {
     Ensure-HubWinget
-    $args = @('install', '--id', $id, '--exact', '--source', $source, '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')
-    if ($source -eq 'winget') { $args += @('--scope','user') }
+    $baseArgs = @('install', '--id', $id, '--exact', '--source', $source, '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')
+    $args = if ($source -eq 'winget') { $baseArgs + @('--scope','user') } else { $baseArgs }
     $exitCode = Invoke-HubProcess 'winget.exe' $args 240
+    # -1978335216 (0x8A150010) = APPINSTALLER_CLI_ERROR_NO_APPLICABLE_INSTALLER (ex.: pacote sem escopo user)
+    if ($source -eq 'winget' -and $exitCode -eq -1978335216) {
+        $exitCode = Invoke-HubProcess 'winget.exe' $baseArgs 240
+    }
     # 0 = Sucesso
     # -1978335189 (0x8A15002B) = WINGET_INST_UPDATE_NOT_APPLICABLE (já instalado e atualizado)
     # -1978335187 (0x8A15002D) = WINGET_INST_PACKAGE_ALREADY_INSTALLED (já instalado)
@@ -144,12 +201,14 @@ function Ensure-HubPackage($name, $id, [scriptblock]$detect, $source = 'winget',
         if ($installer) { & $installer } else { Install-HubPackage $id $source }
         Update-HubPath
         if (-not (& $detect)) { throw 'Installer completed but application was not found.' }
+        Write-Host "OK: $name instalado."
         return [pscustomobject]@{name=$name;state='installed';detail='Authentication may still be required'}
     } catch {
         Update-HubPath
         if (& $detect) {
             return [pscustomobject]@{name=$name;state='present';detail="Existing installation preserved ($($_.Exception.Message))"}
         }
+        Write-Host "AVISO: Falha ao instalar $name ($($_.Exception.Message)). Continuando..."
         return [pscustomobject]@{name=$name;state='failed';detail=$_.Exception.Message}
     }
 }
@@ -170,11 +229,15 @@ function Install-HubOpenCode {
     $zip = Join-Path $dir 'opencode.zip'
     Invoke-HubDownload 'https://github.com/anomalyco/opencode/releases/download/v1.18.33/opencode-windows-x64-baseline.zip' $zip 90 3
     if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'D69FCDF88552EACF8BD3140015E629941F284B603A25FA53BB565BD3BECBF59A') { throw 'OpenCode SHA256 mismatch.' }
-    $dest = "$env:LOCALAPPDATA\IA-Hub\bin"
+    $dest = Join-Path $script:HubRoot 'bin'
     New-Item -ItemType Directory -Force $dest | Out-Null
     Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
     $userPath = [string][Environment]::GetEnvironmentVariable('PATH','User')
     if ($dest -notin ($userPath -split ';')) { [Environment]::SetEnvironmentVariable('PATH', ($userPath.TrimEnd(';') + ';' + $dest), 'User') }
+}
+
+function Test-HubAppx([string]$pattern) {
+    try { return [bool](Get-AppxPackage $pattern -ErrorAction SilentlyContinue) } catch { return $false }
 }
 
 function Invoke-HubBootstrap {
@@ -185,13 +248,13 @@ function Invoke-HubBootstrap {
         Ensure-HubPackage 'Codex CLI' 'OpenAI.Codex' { [bool](Get-Command codex -ErrorAction SilentlyContinue) } 'winget' { Install-HubNativeScript 'https://chatgpt.com/codex/install.ps1' 'codex' }
         Ensure-HubPackage 'Antigravity CLI' '' { [bool](Get-Command agy -ErrorAction SilentlyContinue) } 'winget' { Install-HubNativeScript 'https://antigravity.google/cli/install.ps1' 'antigravity' }
         Ensure-HubPackage 'OpenCode CLI' '' { [bool](Get-Command opencode -ErrorAction SilentlyContinue) } 'winget' { Install-HubOpenCode }
-        Ensure-HubPackage 'Obsidian' 'Obsidian.Obsidian' { (Test-Path "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe") -or (Test-Path "$env:ProgramFiles\Obsidian\Obsidian.exe") }
-        Ensure-HubPackage 'Claude Desktop' 'Anthropic.Claude' { (Test-Path "$env:LOCALAPPDATA\AnthropicClaude\claude.exe") -or [bool](Get-AppxPackage 'Claude*' -ErrorAction SilentlyContinue) }
+        Ensure-HubPackage 'Obsidian' 'Obsidian.Obsidian' { (Test-Path "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe") -or (Test-Path "$env:LOCALAPPDATA\Obsidian\Obsidian.exe") -or (Test-Path "$env:ProgramFiles\Obsidian\Obsidian.exe") }
+        Ensure-HubPackage 'Claude Desktop' 'Anthropic.Claude' { (Test-Path "$env:LOCALAPPDATA\AnthropicClaude\claude.exe") -or (Test-HubAppx 'Claude*') }
         Ensure-HubPackage 'Antigravity App' 'Google.Antigravity' { (Test-Path "$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe") -or (Test-Path "$env:LOCALAPPDATA\Programs\Antigravity\antigravity.exe") }
-        Ensure-HubPackage 'Codex App' '9PLM9XGG6VKS' { [bool](Get-AppxPackage '*Codex*' -ErrorAction SilentlyContinue) } 'msstore'
+        Ensure-HubPackage 'Codex App' '9PLM9XGG6VKS' { Test-HubAppx '*Codex*' } 'msstore'
     )
     New-Item -ItemType Directory -Force "$script:HubRoot\contexto" | Out-Null
-    $results | ConvertTo-Json -Depth 5 | Set-Content "$script:HubRoot\contexto\bootstrap.json" -Encoding UTF8
+    [IO.File]::WriteAllText("$script:HubRoot\contexto\bootstrap.json", ($results | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     return $results
 }
 

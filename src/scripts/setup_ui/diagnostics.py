@@ -128,8 +128,8 @@ def discover(code_root, home=None):
         ('claude', 'Claude Code', 'claude', 'cli', [local / 'Microsoft/WinGet/Links/claude.exe', roaming / 'npm/claude.cmd']),
         ('codex', 'Codex', 'codex', 'cli', [local / 'Microsoft/WinGet/Links/codex.exe', roaming / 'npm/codex.cmd']),
         ('agy', 'Antigravity CLI', 'agy', 'cli', [local / 'agy/bin/agy.exe', local / 'Programs/Antigravity CLI/agy.exe']),
-        ('opencode', 'OpenCode', 'opencode', 'cli', [local / 'IA-Hub/bin/opencode.exe', roaming / 'npm/opencode.cmd']),
-        ('obsidian', 'Obsidian', 'obsidian', 'app', [local / 'Programs/Obsidian/Obsidian.exe', prog / 'Obsidian/Obsidian.exe']),
+        ('opencode', 'OpenCode', 'opencode', 'cli', [root / 'bin/opencode.exe', local / 'IA-Hub/bin/opencode.exe', roaming / 'npm/opencode.cmd']),
+        ('obsidian', 'Obsidian', 'obsidian', 'app', [local / 'Programs/Obsidian/Obsidian.exe', local / 'Obsidian/Obsidian.exe', prog / 'Obsidian/Obsidian.exe']),
         ('claude-desktop', 'Claude Desktop', 'claude-desktop', 'app', [local / 'AnthropicClaude/claude.exe']),
         ('antigravity-app', 'Antigravity App', 'antigravity-app', 'app', [local / 'Programs/Antigravity/Antigravity.exe', prog / 'Antigravity/Antigravity.exe']),
         ('codex-app', 'Codex App', 'codex-app', 'app', [])]:

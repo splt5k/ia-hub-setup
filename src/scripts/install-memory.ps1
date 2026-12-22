@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$RuntimeOnly, [switch]$SkipRuntime)
+$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $env:UV_LINK_MODE = 'copy'
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = '1'
@@ -7,8 +8,6 @@ $venvDir = Join-Path $hub '.memory-runtime'
 $runtime = Join-Path $venvDir 'Scripts\python.exe'
 . (Join-Path $PSScriptRoot 'bootstrap.ps1')
 Assert-HubServiceOwnership
-$uv = Ensure-HubUv
-Write-HubEvent 'runtime' 'running'
 
 function Test-HubRuntime([string]$pyExe) {
     if (-not (Test-Path -LiteralPath $pyExe)) { return $false }
@@ -37,28 +36,33 @@ function Remove-DirWithRetry([string]$path) {
     }
 }
 
-if (-not (Test-HubRuntime $runtime)) {
-    if (Test-Path -LiteralPath $venvDir) {
-        Write-Host 'Runtime de memoria incompleto detectado; recriando...'
-        Remove-DirWithRetry $venvDir
+if (-not $SkipRuntime -or -not (Test-HubRuntime $runtime)) {
+    $uv = Ensure-HubUv
+    Write-HubEvent 'runtime' 'running'
+    if (-not (Test-HubRuntime $runtime)) {
+        if (Test-Path -LiteralPath $venvDir) {
+            Write-Host 'Runtime de memoria incompleto detectado; recriando...'
+            Remove-DirWithRetry $venvDir
+        }
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & $uv venv --python 3.11 $venvDir
+            if ($LASTEXITCODE -eq 0 -and (Test-HubRuntime $runtime)) { break }
+            if ($attempt -eq 3) { throw 'Falha ao criar o runtime de memória.' }
+            Remove-DirWithRetry $venvDir
+            Start-Sleep -Seconds (2 * $attempt)
+        }
     }
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        & $uv venv --python 3.11 $venvDir
-        if ($LASTEXITCODE -eq 0 -and (Test-HubRuntime $runtime)) { break }
-        if ($attempt -eq 3) { throw 'Falha ao criar o runtime de memória.' }
-        Remove-DirWithRetry $venvDir
-        Start-Sleep -Seconds (2 * $attempt)
-    }
-}
 
-$reqFile = Join-Path $PSScriptRoot 'memory\requirements.lock'
-for ($attempt = 1; $attempt -le 3; $attempt++) {
-    & $uv pip install --no-progress --python $runtime -r $reqFile
-    if ($LASTEXITCODE -eq 0) { break }
-    if ($attempt -eq 3) { throw 'Falha ao instalar dependências da memória.' }
-    Start-Sleep -Seconds (3 * $attempt)
+    $reqFile = Join-Path $PSScriptRoot 'memory\requirements.lock'
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & $uv pip install --no-progress --python $runtime -r $reqFile
+        if ($LASTEXITCODE -eq 0) { break }
+        if ($attempt -eq 3) { throw 'Falha ao instalar dependências da memória.' }
+        Start-Sleep -Seconds (3 * $attempt)
+    }
+    Write-HubEvent 'runtime' 'done'
 }
-Write-HubEvent 'runtime' 'done'
+if ($RuntimeOnly) { return }
 Write-HubEvent 'memory' 'running'
 & $runtime (Join-Path $PSScriptRoot 'memory\entry.py') install
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao integrar a memória aos ambientes.' }

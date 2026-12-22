@@ -12,6 +12,7 @@ $bk    = Join-Path $hub ("_backup\{0}-{1}" -f $env:COMPUTERNAME, (Get-Date -Form
 $res   = [ordered]@{}
 . "$hub\scripts\bootstrap.ps1"
 Assert-HubServiceOwnership
+& "$hub\scripts\install-memory.ps1" -RuntimeOnly
 Write-HubEvent 'clients' 'running'
 $components = @(Invoke-HubBootstrap)
 Write-HubEvent 'clients' 'done'
@@ -76,13 +77,19 @@ if (Tem @("$H\.config\opencode") 'opencode') {
 
 # ---------- Menu de contexto do Windows ----------
 if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-    $ctxResult = & "$hub\scripts\context-menu.ps1"
-    $res['Menu contexto (ClaudeCLI)'] = $ctxResult['ClaudeCLI']
-    $res['Menu contexto (OpenCode)']  = $ctxResult['OpenCode']
+    try {
+        $ctxResult = & "$hub\scripts\context-menu.ps1"
+        $res['Menu contexto (ClaudeCLI)'] = $ctxResult['ClaudeCLI']
+        $res['Menu contexto (OpenCode)']  = $ctxResult['OpenCode']
+    } catch {
+        $res['Menu contexto'] = "aviso: $($_.Exception.Message)"
+        Write-Host "AVISO: Menu de contexto nao configurado ($($_.Exception.Message)). Continuando..."
+    }
 } else { $res['Menu contexto'] = 'ignorado (não é Windows)' }
 
 # ---------- Obsidian ----------
 $obsExe = "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe"
+if (-not (Test-Path $obsExe)) { $obsExe = "$env:LOCALAPPDATA\Obsidian\Obsidian.exe" }
 if (-not (Test-Path $obsExe)) { $obsExe = "$env:ProgramFiles\Obsidian\Obsidian.exe" }
 if (Test-Path $obsExe) {
     try {
@@ -144,7 +151,7 @@ try {
 & "$hub\scripts\sync.ps1"
 $res['Sync'] = (Get-Content "$hub\scripts\sync.log" -Tail 1)
 Write-HubEvent 'config' 'done'
-& "$hub\scripts\install-memory.ps1"
+& "$hub\scripts\install-memory.ps1" -SkipRuntime
 $res['Memória compartilhada'] = 'serviço local, MCPs, captura, busca semântica e tarefa no login'
 
 Write-Host "`nConfiguracao do IA-Hub em $hub`n"
@@ -157,10 +164,13 @@ $optionalDesktop = @('Obsidian', 'Claude Desktop', 'Antigravity App', 'Codex App
 $criticalFailed = @($failed | Where-Object { $_.name -notin $optionalDesktop })
 if ($criticalFailed.Count) {
     Write-Warning "Instalacao parcial (componentes criticos pendentes: $($criticalFailed.name -join ', ')). Veja contexto\bootstrap.json."
+    Write-HubEvent 'complete' 'partial'
     exit 2
 }
 if ($failed.Count) {
     Write-Warning "Apps opcionais pendentes: $($failed.name -join ', '). Nucleo e memoria prontos; veja contexto\bootstrap.json."
+    Write-HubEvent 'complete' 'partial'
     exit 2
 }
 Write-Host '  Instalacao e verificacao da memoria concluidas. Relatorios: contexto\bootstrap.json e contexto\.memory\doctor.json.'
+Write-HubEvent 'complete' 'ok'

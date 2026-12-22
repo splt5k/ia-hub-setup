@@ -132,6 +132,8 @@ $Tools = @(
         Title     = 'OpenCode CLI'
         Commands  = @('opencode')
         Paths     = @(
+            (Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\opencode.exe'),
+            "$env:LOCALAPPDATA\IA-Hub\bin\opencode.exe",
             "$env:APPDATA\npm\node_modules\opencode-ai\bin\opencode.exe",
             "$env:LOCALAPPDATA\Programs\@opencode-aidesktop\opencode.exe",
             "$env:APPDATA\npm\opencode.cmd"
@@ -172,9 +174,12 @@ function Backup-ContextMenu {
         if (-not (Test-Path ('Registry::' + $key))) { continue }
         $file = Join-Path $backupDir "context-menu_${suffix}_${ts}.reg"
         # No PS 5.1 com Stop, qualquer stderr de comando nativo vira exceção
-        $ErrorActionPreference = 'Continue'
-        reg export $key $file /y 2>$null | Out-Null
-        $ErrorActionPreference = 'Stop'
+        try {
+            $ErrorActionPreference = 'Continue'
+            reg export $key $file /y 2>$null | Out-Null
+        } finally {
+            $ErrorActionPreference = 'Stop'
+        }
     }
     return $backupDir
 }
@@ -260,23 +265,27 @@ function Get-AppxIcon($Tool) {
 }
 
 function Resolve-ToolIcon($Tool, [string]$Exe) {
-    # 1) Ícone personalizado do usuário (icons\<Key>.ico ao lado do script)
-    $override = Join-Path $IconOverrides "$($Tool.Key).ico"
-    if (Test-Path -LiteralPath $override) { return $override }
+    try {
+        # 1) Ícone personalizado do usuário (icons\<Key>.ico ao lado do script)
+        $override = Join-Path $IconOverrides "$($Tool.Key).ico"
+        if (Test-Path -LiteralPath $override) { return $override }
 
-    # 2) Instalações tradicionais conhecidas
-    foreach ($f in $Tool.IconFiles) {
-        if (Test-Path -LiteralPath $f) {
-            if ($f -like '*.exe') { return "$f,0" } else { return $f }
+        # 2) Instalações tradicionais conhecidas
+        foreach ($f in $Tool.IconFiles) {
+            if (Test-Path -LiteralPath $f) {
+                if ($f -like '*.exe') { return "$f,0" } else { return $f }
+            }
         }
+
+        # 3) Apps da Microsoft Store
+        $appx = Get-AppxIcon $Tool
+        if ($appx) { return $appx }
+
+        # 4) O próprio executável do CLI (.cmd/.bat não têm ícone)
+        if ($Exe -like '*.exe') { return "$Exe,0" }
+    } catch {
+        return $FallbackIcon
     }
-
-    # 3) Apps da Microsoft Store
-    $appx = Get-AppxIcon $Tool
-    if ($appx) { return $appx }
-
-    # 4) O próprio executável do CLI (.cmd/.bat não têm ícone)
-    if ($Exe -like '*.exe') { return "$Exe,0" }
 
     return $FallbackIcon
 }
@@ -328,7 +337,7 @@ function Update-Trusted {
     foreach ($sf in @("$env:USERPROFILE\.claude\settings.json", "$env:USERPROFILE\.gemini\antigravity-cli\settings.json")) {
         if (-not (Test-Path $sf)) { continue }
         try {
-            $json = Get-Content $sf -Raw | ConvertFrom-Json
+            $json = Get-Content $sf -Raw -Encoding UTF8 | ConvertFrom-Json
             $ht   = @{}
             $json.PSObject.Properties | ForEach-Object { $ht[$_.Name] = $_.Value }
             $existing = @($ht['trustedWorkspaces']) | Where-Object { $_ }

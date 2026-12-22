@@ -9,7 +9,7 @@ import subprocess
 import threading
 from datetime import datetime
 from pathlib import Path
-from .diagnostics import discover, rpc
+from .diagnostics import discover, pending_components, rpc
 
 COMPONENTS = {'runtime', 'integrations', 'claude', 'codex', 'agy', 'opencode', 'desktop'}
 PHASES = [('diagnostic', 'Diagnóstico'), ('runtime', 'Dependências'), ('clients', 'Aplicativos e CLIs'),
@@ -30,6 +30,7 @@ class Controller:
         self.lock = threading.RLock()
         self.diagnostic = discover(self.root)
         self.job = {'status': 'idle', 'action': '', 'steps': [], 'logs': [], 'exit_code': None}
+        self._worker_completion = None
         self.log('info', f"{self.diagnostic.get('system', {}).get('os', os.name)} · diagnóstico inicial concluído.")
         self.log('info', 'Pasta identificada: ' + self.diagnostic['root'])
         health = self.diagnostic.get('health', {})
@@ -39,17 +40,29 @@ class Controller:
             self.log('info', 'Prévia ativa: operações que alteram a máquina estão bloqueadas.')
 
     def _consume_log_line(self, line):
-        if line.startswith('IA_HUB_EVENT:'):
+        raw = line.lstrip('\ufeff')
+        if raw.startswith('IA_HUB_EVENT:'):
             try:
-                event = json.loads(line.split(':', 1)[1])
+                event = json.loads(raw.split(':', 1)[1])
+                if event.get('phase') == 'complete':
+                    self._worker_completion = event.get('status')
+                    return
                 self.phase(event['phase'], event.get('status', 'running'))
                 return
             except (ValueError, KeyError):
                 pass
         line = line.strip()
-        if line:
-            level = 'error' if re.search(r'(?i)falha|failed|exception|erro[: ]', line) else 'info'
-            self.log(level, line)
+        if not line or re.fullmatch(r'[\s\-\\|/█▓▒░]+', line):
+            return
+        if re.match(r'(?i)^(?:aviso|warning|advertência)[: ]', line):
+            level = 'warning'
+        elif re.match(r'(?i)^ok[: ]', line):
+            level = 'success'
+        elif re.search(r'(?i)falha|failed|exception|erro[: ]', line):
+            level = 'error'
+        else:
+            level = 'info'
+        self.log(level, line)
 
     def log(self, level, message):
         with self.lock:
@@ -151,6 +164,7 @@ class Controller:
                     if action == 'reinstall':
                         env['IA_HUB_COMPONENTS'] = ','.join(sorted(selected))
                         env['IA_HUB_FORCE_COMPONENTS'] = env['IA_HUB_COMPONENTS']
+                    self._worker_completion = None
                     command = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(self.root / 'install.ps1')] if os.name == 'nt' else ['bash', str(self.root / 'instalar.sh'), '--cli', '--desktop' if os.environ.get('IA_HUB_INSTALL_MODE') == 'desktop' else '--headless']
                     self.log('info', 'Executando o instalador compartilhado. Componentes existentes e dados serão preservados.')
                     setup_dir = self.root / 'contexto/.setup'
@@ -189,10 +203,15 @@ class Controller:
                                 break
                             time.sleep(0.15)
                     code = worker.wait()
+                    still_running = any(s['status'] == 'running' for s in self.job['steps'])
+                    if code == 2 and ((os.name == 'nt' and self._worker_completion != 'partial') or still_running):
+                        raise RuntimeError(f'Instalador encerrou inesperadamente (código {code}) antes de concluir todas as etapas. Consulte o log ({log_path}).')
                     if code not in (0, 2):
                         raise RuntimeError(f'Instalador terminou com código {code}. Consulte o log ({log_path}) para corrigir e tentar novamente.')
                     if code == 2:
                         self.log('warning', 'Instalação parcial: há componentes pendentes no relatório.')
+                        for item in pending_components(self.root):
+                            self.log('warning', f"  • {item['name']}: {item['detail']}")
             refreshed = discover(self.root)
             self.log('success' if code == 0 else 'warning', 'Operação concluída.' if code == 0 else 'Operação concluída com pendências.')
             with self.lock:
@@ -201,7 +220,13 @@ class Controller:
                 self.job['exit_code'] = code
         except Exception as error:
             self.log('error', str(error))
+            try:
+                refreshed = discover(self.root)
+            except Exception:
+                refreshed = None
             with self.lock:
+                if refreshed is not None:
+                    self.diagnostic = refreshed
                 self.job['status'] = 'failed'
                 self.job['exit_code'] = 1
                 for step in self.job['steps']:

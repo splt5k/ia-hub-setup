@@ -15,8 +15,10 @@ Fonte: https://learn.chatgpt.com/docs/config-file/config-advanced#profiles
 """
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tomllib
+from .executor import Executor
 from .models import resolve_codex_models
 
 
@@ -28,8 +30,13 @@ def configure_profiles(home, save, version=None):
     report = {'format': 'skipped', 'version': version, 'changed': [], 'warnings': []}
     if version is None:
         try:
-            result = subprocess.run(['codex', '--version'], capture_output=True, text=True, timeout=15)
-            version = result.stdout.strip() if result.returncode == 0 else ''
+            binary = shutil.which('codex')
+            if binary:
+                command = Executor._native_argv(['codex'], binary)
+                result = subprocess.run(command + ['--version'], capture_output=True, text=True, timeout=15)
+                version = result.stdout.strip() if result.returncode == 0 else ''
+            else:
+                version = ''
         except (OSError, subprocess.SubprocessError):
             version = ''
     report['version'] = version

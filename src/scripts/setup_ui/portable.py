@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -30,6 +31,17 @@ def payload_files(source):
     return result
 
 
+def _copy_with_retry(src, dest, attempts=5):
+    for attempt in range(1, attempts + 1):
+        try:
+            shutil.copy2(src, dest)
+            return
+        except OSError:
+            if attempt == attempts:
+                raise
+            time.sleep(0.2 * attempt)
+
+
 def deploy(source, target, log):
     files = payload_files(source)
     target = target.resolve()
@@ -52,9 +64,9 @@ def deploy(source, target, log):
                 continue
             saved = backup.joinpath(*relative.parts)
             saved.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, saved)
+            _copy_with_retry(dest, saved)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, dest)
+        _copy_with_retry(path, dest)
         if dest.suffix == '.sh':
             dest.chmod(0o700)
     log('info', 'Código instalado em ' + str(target) + '. Regras pessoais e memória preservadas.')
@@ -65,7 +77,8 @@ def deploy(source, target, log):
 @contextmanager
 def worker_environment(root):
     # uv's Python base MUST survive extraction cleanup (venvs reference it).
-    with tempfile.TemporaryDirectory(prefix='ia-hub-worker-') as directory:
+    directory = tempfile.mkdtemp(prefix='ia-hub-worker-')
+    try:
         env = dict(os.environ)
         env.update(IA_HUB_WORK_DIR=directory, UV_CACHE_DIR=str(Path(directory) / 'cache'),
                    UV_PYTHON_INSTALL_DIR=str(root / '.tools/python'), UV_PYTHON_PREFERENCE='only-managed',
@@ -76,3 +89,14 @@ def worker_environment(root):
         env.update(TMPDIR=str(temporary), TEMP=str(temporary), TMP=str(temporary))
         env.pop('UV_INSTALL_DIR', None)
         yield env
+    finally:
+        # Defender/WinGet/NSIS podem segurar arquivos temporários no Windows; cleanup nunca pode falhar a instalação.
+        for attempt in range(5):
+            try:
+                if Path(directory).exists():
+                    shutil.rmtree(directory)
+                break
+            except OSError:
+                time.sleep(0.3 * (attempt + 1))
+        else:
+            shutil.rmtree(directory, ignore_errors=True)

@@ -245,7 +245,7 @@ def main():
         )
         # health autoinicia o serviço; a tarefa não precisa manter um terminal aberto.
         task_arguments = ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + str(script) + '"').replace("'", "''")
-        ps = "$a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '" + task_arguments + "'; $t=New-ScheduledTaskTrigger -AtLogOn; $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; Register-ScheduledTask -TaskName 'IA-Hub Memory' -Action $a -Trigger $t -Settings $s -Description 'Memória local compartilhada IA-Hub' -Force | Out-Null"
+        ps = "$a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '" + task_arguments + "'; $t=New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\"; $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; Register-ScheduledTask -TaskName 'IA-Hub Memory' -Action $a -Trigger $t -Settings $s -Description 'Memória local compartilhada IA-Hub' -Force | Out-Null"
         try:
             registered = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps], capture_output=True, text=True, timeout=20)
             if registered.returncode == 0:
