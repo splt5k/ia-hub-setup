@@ -214,12 +214,32 @@ def repair_fts(root=ROOT):
             try:
                 c.execute('DROP TABLE IF EXISTS text_search')
             except sqlite3.DatabaseError:
-                for shadow in ('text_search_data', 'text_search_idx', 'text_search_docsize', 'text_search_content', 'text_search_config'):
-                    try:
-                        c.execute(f'DELETE FROM {shadow}')
-                    except sqlite3.DatabaseError:
-                        pass
-                c.execute('DROP TABLE IF EXISTS text_search')
+                # Se o construtor FTS5 impedir até o DROP TABLE, remove só os metadados e tabelas-sombra do FTS5.
+                c.execute('PRAGMA writable_schema = ON')
+                try:
+                    for shadow in ('text_search_data', 'text_search_idx', 'text_search_docsize', 'text_search_content', 'text_search_config'):
+                        c.execute(f'DROP TABLE IF EXISTS "{shadow}"')
+                    c.execute("DELETE FROM sqlite_master WHERE name = 'text_search' OR name LIKE 'text_search\\_%' ESCAPE '\\'")
+                finally:
+                    c.execute('PRAGMA writable_schema = OFF')
+                c.commit()
+                c.close()
+                c_new = sqlite3.connect(db, timeout=60)
+                try:
+                    c_new.execute(ddl)
+                    for row in c_new.execute('SELECT id, title, content, tags FROM records').fetchall():
+                        try:
+                            tags_text = ' '.join(json.loads(row[3] or '[]'))
+                        except (ValueError, TypeError):
+                            tags_text = str(row[3] or '')
+                        c_new.execute('INSERT INTO text_search VALUES (?,?,?,?)', (row[0], row[1], row[2], tags_text))
+                    c_new.commit()
+                finally:
+                    c_new.close()
+                after, records_after, _ = integrity(db)
+                if after != 'ok' or records_after != records:
+                    raise SystemExit(f'Reparo não confirmado (integridade={after}, registros {records}->{records_after}). Cópia de segurança: {safety}')
+                return {'repaired': True, 'records': records_after, 'safety_copy': str(safety)}
             c.execute(ddl)
             for row in c.execute('SELECT id, title, content, tags FROM records').fetchall():
                 try:
