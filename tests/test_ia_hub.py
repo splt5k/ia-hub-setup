@@ -607,6 +607,69 @@ class BackupRoundTrip(unittest.TestCase):
         self.assertEqual(len(self.memory.search('alfa', project='D:/x', limit=5)), 5)
         self.assertFalse(self.backup.repair_fts(root=self.root)['repaired'])  # idempotente: nada a fazer
 
+    def test_integrity_handles_sqlite_vtable_constructor_error_on_fts(self):
+        import sqlite3
+        db = self.root / 'contexto' / '.memory' / 'memory.sqlite3'
+        real_connect = sqlite3.connect
+
+        class FakeConn:
+            def __init__(self, conn, table_errors=None):
+                self._conn = conn
+                self._table_errors = table_errors or {}
+
+            def execute(self, sql, *args, **kwargs):
+                if sql == 'PRAGMA integrity_check':
+                    raise sqlite3.DatabaseError('vtable constructor failed: text_search')
+                for tbl, err in self._table_errors.items():
+                    if sql == f'PRAGMA integrity_check("{tbl}")':
+                        return [(err,)]
+                return self._conn.execute(sql, *args, **kwargs)
+
+            def close(self):
+                self._conn.close()
+
+        with unittest.mock.patch.object(self.backup.sqlite3, 'connect', side_effect=lambda *a, **kw: FakeConn(real_connect(*a, **kw))):
+            self.assertEqual(self.backup.integrity(db)[0], 'fts_only')
+        bad = {'records': '*** in database main *** Page 5: btreeInitPage() returns error code 11'}
+        with unittest.mock.patch.object(self.backup.sqlite3, 'connect', side_effect=lambda *a, **kw: FakeConn(real_connect(*a, **kw), bad)):
+            self.assertIn('Page 5', self.backup.integrity(db)[0])
+
+    def test_repair_fts_fallback_recreates_table_when_rebuild_raises(self):
+        import sqlite3
+        db = self.root / 'contexto' / '.memory' / 'memory.sqlite3'
+        self.memory.store('reconstruir', 'palavraunica9876 para buscar', project='D:/x', key='r1')
+        real_connect = sqlite3.connect
+
+        class RebuildFailConn:
+            def __init__(self, conn):
+                self._conn = conn
+
+            def execute(self, sql, *args, **kwargs):
+                if "VALUES('rebuild')" in sql:
+                    raise sqlite3.DatabaseError('vtable constructor failed: text_search')
+                return self._conn.execute(sql, *args, **kwargs)
+
+            def commit(self):
+                self._conn.commit()
+
+            def backup(self, target):
+                self._conn.backup(target)
+
+            def close(self):
+                self._conn.close()
+
+        def patched_connect(target, *a, **kw):
+            conn = real_connect(target, *a, **kw)
+            if Path(target) == db and not kw.get('uri'):
+                return RebuildFailConn(conn)
+            return conn
+
+        with unittest.mock.patch.object(self.backup, 'integrity', side_effect=[('fts_only', 2, 0), ('ok', 2, 0)]), \
+             unittest.mock.patch.object(self.backup.sqlite3, 'connect', side_effect=patched_connect):
+            result = self.backup.repair_fts(root=self.root)
+        self.assertTrue(result['repaired'])
+        self.assertEqual(len(self.memory.search('palavraunica9876', project='D:/x', limit=5)), 1)
+
     def test_only_fts_damage_is_tolerated(self):
         c = self.backup.classify_integrity
         self.assertEqual(c(['ok']), 'ok')

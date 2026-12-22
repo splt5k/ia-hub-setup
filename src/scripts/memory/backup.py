@@ -60,7 +60,23 @@ def integrity(db):
     """('ok' | 'fts_only' | <mensagem>, registros, vetores). 'fts_only': só o índice de busca textual está
     corrompido; ele é derivado dos registros e se reconstrói com `repair-fts`, então não impede backup."""
     with closing(sqlite3.connect(f'file:{Path(db).as_posix()}?mode=ro', uri=True)) as c:  # `with conn` não fecha: handle aberto bloqueia rename no Windows
-        lines = [r[0] for r in c.execute('PRAGMA integrity_check')]
+        try:
+            lines = [r[0] for r in c.execute('PRAGMA integrity_check')]
+        except sqlite3.DatabaseError as exc:
+            if not FTS_LINE.search(str(exc)):
+                raise
+            # SQLite 3.45+ pode abortar PRAGMA integrity_check ao abrir o índice FTS5 corrompido.
+            # Verifica cada tabela real (não-FTS) individualmente antes de classificar como fts_only.
+            tables = [r[0] for r in c.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'text_search%'"
+            )]
+            non_fts_errors = []
+            for table in tables:
+                safe_name = table.replace('"', '""')
+                res = [r[0] for r in c.execute(f'PRAGMA integrity_check("{safe_name}")')]
+                if res != ['ok']:
+                    non_fts_errors.extend(res)
+            lines = non_fts_errors if non_fts_errors else [str(exc)]
         records = c.execute('SELECT count(*) FROM records').fetchone()[0]
         vectors = c.execute("SELECT count(*) FROM records WHERE vector IS NOT NULL AND vector!=''").fetchone()[0]
     return classify_integrity(lines), records, vectors
@@ -187,7 +203,30 @@ def repair_fts(root=ROOT):
     src.close()
     dst.close()
     with closing(sqlite3.connect(db, timeout=60)) as c:
-        c.execute("INSERT INTO text_search(text_search) VALUES('rebuild')")
+        try:
+            c.execute("INSERT INTO text_search(text_search) VALUES('rebuild')")
+        except sqlite3.DatabaseError:
+            # SQLite 3.45+ pode falhar no construtor FTS5 antes do rebuild: recria e repopula a partir de records.
+            row_ddl = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='text_search'").fetchone()
+            ddl = row_ddl[0] if row_ddl and row_ddl[0] else (
+                "CREATE VIRTUAL TABLE text_search USING fts5(id UNINDEXED,title,content,tags,tokenize='unicode61 remove_diacritics 2')"
+            )
+            try:
+                c.execute('DROP TABLE IF EXISTS text_search')
+            except sqlite3.DatabaseError:
+                for shadow in ('text_search_data', 'text_search_idx', 'text_search_docsize', 'text_search_content', 'text_search_config'):
+                    try:
+                        c.execute(f'DELETE FROM {shadow}')
+                    except sqlite3.DatabaseError:
+                        pass
+                c.execute('DROP TABLE IF EXISTS text_search')
+            c.execute(ddl)
+            for row in c.execute('SELECT id, title, content, tags FROM records').fetchall():
+                try:
+                    tags_text = ' '.join(json.loads(row[3] or '[]'))
+                except (ValueError, TypeError):
+                    tags_text = str(row[3] or '')
+                c.execute('INSERT INTO text_search VALUES (?,?,?,?)', (row[0], row[1], row[2], tags_text))
         c.commit()
     after, records_after, _ = integrity(db)
     if after != 'ok' or records_after != records:
