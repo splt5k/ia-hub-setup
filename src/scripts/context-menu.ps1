@@ -24,7 +24,7 @@ $FallbackIcon  = "$env:SystemRoot\System32\cmd.exe,0"
 
 function Resolve-DynamicModels {
     $res = @{
-        AgyModel      = 'gemini-4-hydrogen-medium'
+        AgyModel      = 'gemini-helium-medium'
         ClaudeModel   = 'sonnet'
         ClaudeAdvisor = 'opus'
         ClaudeSub     = 'haiku'

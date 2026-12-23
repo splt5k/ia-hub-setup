@@ -9,7 +9,7 @@ DEFAULT_CLAUDE = [('haiku', 'low'), ('sonnet', 'medium'), ('sonnet', 'high')]
 DEFAULT_CODEX_SOL = 'gpt-6.2-sol'
 DEFAULT_CODEX_ASTRA = 'gpt-6.2-astra'
 DEFAULT_AGY_FLASH = ('gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high')
-DEFAULT_AGY_MAIN = 'gemini-4-hydrogen-medium'
+DEFAULT_AGY_MAIN = 'gemini-helium-medium'
 
 
 def resolve_claude_models():
@@ -75,7 +75,11 @@ def resolve_agy_models(agy_exe=None, discover=True):
                     slugs = parse_agy_models_output(res.stdout)
             except (OSError, subprocess.SubprocessError):
                 pass
-    main = next((s for s in slugs if 'hydrogen' in s and s.endswith('-medium')), None)
+    main = next((s for s in slugs if 'helium' in s and s.endswith('-medium')), None)
+    if not main:
+        main = next((s for s in slugs if 'helium' in s), None)
+    if not main:
+        main = next((s for s in slugs if 'hydrogen' in s and s.endswith('-medium')), None)
     if not main:
         main = next((s for s in slugs if 'hydrogen' in s), DEFAULT_AGY_MAIN)
     flash_low = next((s for s in slugs if 'flash' in s and s.endswith('-low')), DEFAULT_AGY_FLASH[0])
