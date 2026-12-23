@@ -1,0 +1,98 @@
+{
+ "chatgpt/instrucoes-personalizadas.md": [
+  "a4f98fd33f48ec9dd789839eaac92ebc3fa397d294c531deace3e9d8976965a5",
+  "b12938adab664190732baf6f678c7c64e76c82542b1ace1095178aad299e6679"
+ ],
+ "claude/agents/buscador.md": [
+  "63e51f83c6c75a6a62c0ab38116491e41ff554d8e8fec1aa20dca1e1e165dda6"
+ ],
+ "claude/agents/executor.md": [
+  "39c7373d14dc553a8d0fdcfb0881d85799dff0473a9adc5bb80dc8932a927016"
+ ],
+ "claude/agents/ia-hub-leve.md": [
+  "244a42dbba2788540346f8d4490a486e72b5aa45572e08b90462da374483bc30"
+ ],
+ "claude/agents/ia-hub-padrao.md": [
+  "e6cb8a570ce9cdb221fdde9b42d5602385f1981fb82f0eaab6e7d896dd12fe8c"
+ ],
+ "claude/agents/ia-hub-pesado.md": [
+  "29299cfdf376b3e6b00c1538fd3f5ef571ff8f67b53c928ee86428e2f03c5518",
+  "4b1f6a2bfb86ecec80b5d54ae3790f120e34b2a71e298737112a9ef8c451f4ee"
+ ],
+ "modelos/perfil.md": [
+  "02babde81183bf8ba29dd23ae3f7af828897165d0680d18f83b477fafff4b95c"
+ ],
+ "modelos/projeto.md": [
+  "4813688373764589d837ff05a909e8a89dc6aaebb7c72445a19a6a79b60841c3"
+ ],
+ "opencode/AGENTS.md": [
+  "61e042caf2131db16873fc0d87630c7acbb2a83004193c2259009c75249b9169"
+ ],
+ "opencode/agents/architect.md": [
+  "c71f1a645008b40ef4da371b81bc69cfc5ee1412e9cdb0ce1a62f758bbd7ae3b"
+ ],
+ "opencode/agents/explorer.md": [
+  "27c122392c4f3e7bd06678d595001a9a92aeff68262b03f09e3d10d652c5f9d5"
+ ],
+ "opencode/agents/implementer.md": [
+  "153654994829250dbd81ea065e825891641791e1b9ac4c33c40c9fe7d52ed1c1"
+ ],
+ "opencode/agents/orchestrator-google.md": [
+  "e7cc90683b8bcbf36f50c00888726fedc9c4f7933794fb5df2e82fe44688de8c"
+ ],
+ "opencode/agents/orchestrator.md": [
+  "008292dfea0f79f907a1b228f2020795c4576673d2d2b5900bea09b34b822ef7"
+ ],
+ "opencode/agents/rescue.md": [
+  "dcf3a14bb0416f8f788bfe5b630ae4888565f265e312ff56d2eff9322e0191d6"
+ ],
+ "opencode/agents/researcher.md": [
+  "4a41ded7520a913ac7876eda72ebcfe47e244177fae29490b5b9e73ecae6a1c6"
+ ],
+ "opencode/agents/reviewer.md": [
+  "744538cda71e4a041c4c557fd4e40c5cdc85d1d6d8723d8caa73dee3be066e87"
+ ],
+ "opencode/agents/validator.md": [
+  "bb248947f52cc585eb771782b70ac4f6cf51828427deee459d0e106ba6f9f195"
+ ],
+ "opencode/opencode.jsonc": [
+  "225c45715505b5f8acf0ef05ff3cba4e58017608665cb38536098d4a95a30406",
+  "ecba39fd8bdc2011d7215204a6d6f9ee7ab2727e9fe9b250d6d7770ad56ccda8"
+ ],
+ "regras/antigravity.md": [
+  "0d3c8fcf763aaee58ab675930a43eb4ad36423588d64f263626fa44e26e8e6f6",
+  "590baa8078fed7a8759b60c3397dab520578f11fe8701c291b1ed522cf4b8519",
+  "7879d52356e674067d448df384a161adbb6209709aa3d8368eebf6e06811d6f1",
+  "c3a5ddaa039f5ad3aceb4cc060bb936f3ed641420d008c5af78e03eae4286c11",
+  "ceefad415c7a43a73388286dc84fd810818fad795742b8760a940520cfed9a18"
+ ],
+ "regras/claude.md": [
+  "619f524b0f25dd63c56519c840fbd18a10b823840577d2a36b3640817af8db0c",
+  "afcc14e7425c16f80daf190b37b6ec5914d85f0997ee259a291e4c4f8d86c96e"
+ ],
+ "regras/codex.md": [
+  "179df3ab645bd5b573bea21f9ce3672dba619f8a6aa57aec5cb4cdd80744ab87",
+  "5676c19bec41766e34e11bfe360be05af5be823a393d41e90bef84b1e3728179",
+  "7683505fce46be780a7be87824e046230421212b261b36b507e355b2b63cfa7b",
+  "7c78916463d0d518413822ed3f5b5a0460061ededfc725050c6a528dac5ad97d"
+ ],
+ "regras/nucleo.md": [
+  "0a76bc793b7b7267dd823f1051c6862f7d8f55f43f0a54be601b1b986d7156b1",
+  "28f3e6a7d03a9cb418389faa0253bcc7d9c8b3c11f511f5f29d0ec5e832ad7a9",
+  "31ba1f1890c9765c6b136a91b18fdc2671e53c3f6adbda7e5764f0a40cb9ade0",
+  "58a51235ce32de0be03d8d6ca2731822425d8e0da20db6fd5062bdda404c8279",
+  "58daaa47c0a82d3eb2afa813cc25719c544c74b4fd0d3cbd22bcc15c05533e4b",
+  "5b43f1f763bb270e7f9ce1bc33475dfeef95f0e6c202037bdbe1b805cebbce79",
+  "7d359a39cbc176923f75650af0a26bcc0e53bd77d1e31e954bf821388c59d986",
+  "b0874af4e6da96e68b3633df0202a368775cb2edca94e12be67650bf19ed067b",
+  "d427181210698fd2d7f40bd87e0cd247507e7066bea3f0ad6362e0859df6726a"
+ ],
+ "regras/opencode.md": [
+  "8e2c13039dabd806c562da277d08751986cbf05a451e4ecabd723c9c10e34bda"
+ ],
+ "regras/orchestration.json": [
+  "3b15e8d25f36511528e216943cfdaab8d3a2b820e445725c39f4892285ea351a",
+  "d913ce3d4627c6d3a9729a994a73b473cbb842e47dc807faa1760979b38d7884",
+  "f0ae373921012d6a9e890deeff750718a7c4281db0bc65afa18637561c09dfee"
+ ]
+}

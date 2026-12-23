@@ -255,6 +255,84 @@ class PortableAndWorkerEnvironmentTests(unittest.TestCase):
             self.assertGreaterEqual(attempts['n'], 2)
 
 
+class ShippedRulesTests(unittest.TestCase):
+    """Atualização precisa alcançar quem não editou as regras, sem tocar em quem editou."""
+    OLD, NEW = b'regra antiga\n', b'regra nova\n'
+
+    def _payload(self, root):
+        files = {'install.ps1': b'x', 'instalar.sh': b'x', 'scripts/memory/entry.py': b'x',
+                 'scripts/setup_ui/web/index.html': b'x', 'regras/nucleo.md': self.NEW}
+        for rel, data in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(data)
+        hashes = {rel: hashlib.sha256(data).hexdigest() for rel, data in files.items()}
+        (root / 'payload-manifest.json').write_text(json.dumps({'schema': 1, 'files': hashes}), encoding='utf-8')
+
+    def _deploy(self, installed):
+        from setup_ui import portable, shipped
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        src, dst = Path(temp.name, 'src'), Path(temp.name, 'dst')
+        self._payload(src)
+        (dst / 'regras').mkdir(parents=True)
+        (dst / 'regras/nucleo.md').write_bytes(installed)
+        known = {'regras/nucleo.md': [shipped.digest(self.OLD), shipped.digest(self.NEW)]}
+        logs = []
+        with mock.patch.object(shipped, 'load', lambda *_: known), \
+             mock.patch('setup_ui.maintenance.stop_memory', lambda *_: None):
+            portable.deploy(src, dst, lambda level, message: logs.append((level, message)))
+        return dst, logs
+
+    def test_untouched_old_rule_is_updated_with_backup(self):
+        for installed in (self.OLD, b'\xef\xbb\xbfregra antiga\r\n'):
+            dst, logs = self._deploy(installed)
+            self.assertEqual((dst / 'regras/nucleo.md').read_bytes(), self.NEW)
+            saved = list((dst / 'contexto/.setup/backups').rglob('nucleo.md'))
+            self.assertEqual([p.read_bytes() for p in saved], [installed])
+            self.assertNotIn('warning', [level for level, _ in logs])
+
+    def test_customized_rule_is_kept_and_reported(self):
+        dst, logs = self._deploy(b'minha regra\n')
+        self.assertEqual((dst / 'regras/nucleo.md').read_bytes(), b'minha regra\n')
+        self.assertEqual((dst / 'contexto/.setup/novas-regras/regras/nucleo.md').read_bytes(), self.NEW)
+        self.assertIn('warning', [level for level, _ in logs])
+
+    def test_current_rule_is_not_rewritten(self):
+        dst, _ = self._deploy(b'regra nova\r\n')
+        self.assertEqual((dst / 'regras/nucleo.md').read_bytes(), b'regra nova\r\n')
+        self.assertFalse(list((dst / 'contexto/.setup').rglob('nucleo.md')))
+
+    def test_linux_agents_update_only_when_untouched(self):
+        from memory import linux
+        from setup_ui import shipped
+        with tempfile.TemporaryDirectory() as td:
+            root, home = Path(td, 'hub'), Path(td, 'home')
+            (root / 'regras').mkdir(parents=True)
+            for name in ('nucleo', 'claude', 'codex', 'antigravity', 'opencode'):
+                (root / f'regras/{name}.md').write_bytes(self.NEW)
+            (root / 'claude/agents').mkdir(parents=True)
+            (home / '.claude/agents').mkdir(parents=True)
+            for name, installed in (('velho.md', self.OLD), ('meu.md', b'meu\n')):
+                (root / 'claude/agents' / name).write_bytes(self.NEW)
+                (home / '.claude/agents' / name).write_bytes(installed)
+            known = {f'claude/agents/{n}': [shipped.digest(self.OLD)] for n in ('velho.md', 'meu.md')}
+            with mock.patch.object(shipped, 'load', lambda *_: known):
+                linux.sync_rules(root, home, lambda p, t: (p.parent.mkdir(parents=True, exist_ok=True),
+                                                          p.write_bytes(t.encode('utf-8'))))
+            self.assertEqual((home / '.claude/agents/velho.md').read_bytes(), self.NEW)
+            self.assertEqual((home / '.claude/agents/meu.md').read_bytes(), b'meu\n')
+
+    def test_every_distributed_rule_is_in_the_catalog(self):
+        from setup_ui import shipped
+        known = shipped.load()
+        src = Path(__file__).resolve().parents[1] / 'src'
+        missing = [p.relative_to(src).as_posix()
+                   for folder in ('regras', 'claude', 'modelos', 'opencode', 'chatgpt')
+                   for p in (src / folder).rglob('*')
+                   if p.is_file() and not shipped.is_untouched(p.relative_to(src).as_posix(), p.read_bytes(), known)]
+        self.assertEqual(missing, [], 'Rode python tools/shipped.py')
+
+
 class SetupUiControllerTests(unittest.TestCase):
     def _make_controller(self, root):
         from setup_ui.actions import Controller

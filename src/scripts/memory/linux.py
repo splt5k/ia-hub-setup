@@ -9,6 +9,8 @@ import sys
 import time
 from pathlib import Path
 
+from setup_ui import shipped
+
 
 def config_home(home):
     return Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
@@ -40,10 +42,12 @@ def sync_rules(root, home, save):
             if extra:
                 body += '\n' + render(extra)
         save(path, managed(text, '<!-- BEGIN IA-HUB RULES -->', '<!-- END IA-HUB RULES -->', body))
+    known = shipped.load()
     for client, dest in [('claude', home / '.claude/agents')]:
         for source in (root / client / 'agents').glob('*.md'):
             path = dest / source.name
-            if not path.exists():
+            # Agente editado pelo usuário fica; versão distribuída antiga é atualizada.
+            if not path.exists() or shipped.is_untouched(f'{client}/agents/{source.name}', path.read_bytes(), known):
                 save(path, source.read_text(encoding='utf-8-sig').replace('{{HUB}}', str(root)))
     project_dir = root / 'contexto/projetos'
     project_dir.mkdir(parents=True, exist_ok=True)

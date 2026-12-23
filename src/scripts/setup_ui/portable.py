@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from . import shipped
+
 PERSONAL = {'regras', 'modelos', 'claude', 'opencode', 'chatgpt', '.obsidian'}
 
 
@@ -55,13 +57,26 @@ def deploy(source, target, log):
     backup = target / 'contexto/.setup/backups' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     if not backup.resolve().is_relative_to(target):
         raise ValueError('Pasta de backup redirecionada; instalação interrompida.')
+    known = shipped.load()
+    kept = []
     for relative, path in files:
         dest = target.joinpath(*relative.parts)
         if dest.exists():
-            if relative.parts[0] in PERSONAL or str(relative) in ('README.md', '.gitignore'):
+            if relative.parts[0] == '.obsidian' or str(relative) in ('README.md', '.gitignore'):
                 continue
-            if dest.read_bytes() == path.read_bytes():
+            current, incoming = dest.read_bytes(), path.read_bytes()
+            if current == incoming:
                 continue
+            if relative.parts[0] in PERSONAL:
+                if shipped.digest(current) == shipped.digest(incoming):
+                    continue
+                if not shipped.is_untouched(relative.as_posix(), current, known):
+                    # Personalizado: fica como está e a versão nova vai para revisão.
+                    proposal = target.joinpath('contexto', '.setup', 'novas-regras', *relative.parts)
+                    proposal.parent.mkdir(parents=True, exist_ok=True)
+                    _copy_with_retry(path, proposal)
+                    kept.append(str(relative))
+                    continue
             saved = backup.joinpath(*relative.parts)
             saved.parent.mkdir(parents=True, exist_ok=True)
             _copy_with_retry(dest, saved)
@@ -70,6 +85,9 @@ def deploy(source, target, log):
         if dest.suffix == '.sh':
             dest.chmod(0o700)
     log('info', 'Código instalado em ' + str(target) + '. Regras pessoais e memória preservadas.')
+    if kept:
+        log('warning', 'Arquivos personalizados não atualizados: ' + ', '.join(kept)
+            + '. Compare com a versão nova em ' + str(target / 'contexto/.setup/novas-regras'))
     if backup.exists():
         log('info', 'Backup do código anterior: ' + str(backup))
 
